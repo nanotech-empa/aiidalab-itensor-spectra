@@ -19,9 +19,13 @@ class GroundStateResults:
     spin_z: tuple[float, ...]
 
 
-def read_singlefile(node, label):
-    with getattr(node.outputs, label).open(mode="r") as handle:
+def read_singlefile_data(data):
+    with data.open(mode="r") as handle:
         return handle.read()
+
+
+def read_singlefile(node, label):
+    return read_singlefile_data(getattr(node.outputs, label))
 
 
 def list_after(text, heading):
@@ -48,17 +52,23 @@ def parse_spectrum(text):
     records = defaultdict(list)
     for row in csv.DictReader(io.StringIO(text), delimiter="\t"):
         records[(int(row["state"]), int(row["site"]))].append(
-            (float(row["omega_meV"]), float(row["chi"])))
+            (float(row["omega_meV"]), float(row["chi"]))
+        )
     result = defaultdict(dict)
     for (state, site), values in records.items():
         values.sort()
-        result[state][site] = (np.array([v[0] for v in values]),
-                               np.array([v[1] for v in values]))
+        result[state][site] = (np.array([v[0] for v in values]), np.array([v[1] for v in values]))
     return dict(result)
 
 
 def parse_task_timings(text):
-    return [{"task": int(row["task"]), "state": int(row["state"]),
-             "site": int(row["site"]), "channel": row["channel"],
-             "seconds": float(row["seconds"])}
-            for row in csv.DictReader(io.StringIO(text), delimiter="\t")]
+    return [
+        {
+            "task": int(row["task"]),
+            "state": int(row["state"]),
+            "site": int(row["site"]),
+            "channel": row["channel"],
+            "seconds": float(row["seconds"]),
+        }
+        for row in csv.DictReader(io.StringIO(text), delimiter="\t")
+    ]

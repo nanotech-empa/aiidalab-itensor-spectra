@@ -30,5 +30,6 @@ def test_spectrum_and_timings():
     np.testing.assert_allclose(data[1][1][0], [0.0, 1.0])
     rows = parse_task_timings(
         "task\tstate\tsite\tchannel\tweight\tworker\tthreads\tthreading_mode\tseconds\tfile\n"
-        "1\t1\t2\tzz\t1\t0\t2\tblocksparse\t12.5\tx\n")
+        "1\t1\t2\tzz\t1\t0\t2\tblocksparse\t12.5\tx\n"
+    )
     assert rows[0]["seconds"] == 12.5
