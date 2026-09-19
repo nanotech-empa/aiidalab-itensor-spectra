@@ -8,15 +8,20 @@ import ipywidgets as ipw
 import matplotlib.pyplot as plt
 import numpy as np
 from aiida import load_profile, orm
+from aiida_itensor_spin.contracts import MIXED_MODEL_IDENTIFIER
 from IPython.display import FileLink, clear_output, display
 
-from .models import MODEL_REGISTRY, collect_parameters
+from .models import (
+    MODEL_REGISTRY,
+    allowed_twice_sz_sectors,
+    collect_parameters,
+)
 from .process import build_workchain, find_code_pairs, submit_workchain
 from .results import (
     parse_ground_state_summary,
     parse_spectrum,
     parse_task_timings,
-    read_singlefile,
+    read_singlefile_data,
 )
 from .search import query_records
 
@@ -40,6 +45,14 @@ STYLE = """
 """
 
 
+def format_twice_sz(twice_sz):
+    if twice_sz == 0:
+        return "0"
+    if twice_sz % 2 == 0:
+        return f"{twice_sz // 2:+d}"
+    return f"{twice_sz:+d}/2"
+
+
 def hero(title, text):
     return ipw.HTML(
         STYLE + f"<div class='its-hero'><h2>{html.escape(title)}</h2>"
@@ -49,20 +62,29 @@ def hero(title, text):
 
 def parameter_widget(item):
     label = item.label + (f" ({item.unit})" if item.unit else "")
-    style, layout = {"description_width": "175px"}, ipw.Layout(width="350px")
+    style, layout = {"description_width": "175px"}, ipw.Layout(width="620px")
+    if item.kind == "float_list":
+        value = ", ".join(f"{number:g}" for number in item.default)
+        return ipw.Text(value=value, description=label, style=style, layout=layout)
     if item.kind == "int":
-        return ipw.BoundedIntText(value=int(item.default), min=int(item.minimum or 0),
-                                  max=int(item.maximum or 2**31 - 1),
-                                  step=int(item.step or 1), description=label,
-                                  style=style, layout=layout)
+        return ipw.BoundedIntText(
+            value=int(item.default),
+            min=int(item.minimum or 0),
+            max=int(item.maximum or 2**31 - 1),
+            step=int(item.step or 1),
+            description=label,
+            style=style,
+            layout=layout,
+        )
     if item.kind == "bool":
-        return ipw.Checkbox(value=bool(item.default), description=label,
-                            indent=False, layout=layout)
+        return ipw.Checkbox(
+            value=bool(item.default), description=label, indent=False, layout=layout
+        )
     if item.kind == "choice":
-        return ipw.Dropdown(value=item.default, options=item.choices,
-                            description=label, style=style, layout=layout)
-    return ipw.FloatText(value=float(item.default), description=label,
-                         style=style, layout=layout)
+        return ipw.Dropdown(
+            value=item.default, options=item.choices, description=label, style=style, layout=layout
+        )
+    return ipw.FloatText(value=float(item.default), description=label, style=style, layout=layout)
 
 
 class SubmissionWidget(ipw.VBox):
@@ -73,105 +95,179 @@ class SubmissionWidget(ipw.VBox):
         self.pairs, self.inputs, self.help_widgets = {}, {}, []
         self.model = ipw.Dropdown(
             options=[(model.label, key) for key, model in MODEL_REGISTRY.items()],
-            description="Hamiltonian", style={"description_width": "110px"},
-            layout=ipw.Layout(width="700px"))
+            description="Hamiltonian",
+            style={"description_width": "110px"},
+            layout=ipw.Layout(width="700px"),
+        )
         self.model.observe(self._model_changed, names="value")
         self.model_help = ipw.HTML()
-        self.center = ipw.Checkbox(value=True, description="Keep impurity at the middle site",
-                                   indent=False)
+        self.center = ipw.Checkbox(
+            value=True,
+            description="Keep impurity at the middle site",
+            indent=False,
+        )
         self.center.observe(self._center_changed, names="value")
+        self.sectors = ipw.SelectMultiple(
+            description="Sectors",
+            rows=6,
+            style={"description_width": "110px"},
+            layout=ipw.Layout(width="520px"),
+        )
+        self.nonnegative_sectors = ipw.Button(description="Nonnegative sectors")
+        self.all_sectors = ipw.Button(description="All sectors")
+        self.nonnegative_sectors.on_click(self._select_nonnegative_sectors)
+        self.all_sectors.on_click(self._select_all_sectors)
+        self.sector_help = ipw.HTML()
+        self.sector_box = ipw.VBox(
+            [
+                self.sectors,
+                ipw.HBox([self.nonnegative_sectors, self.all_sectors]),
+                self.sector_help,
+            ]
+        )
         self.basic = ipw.VBox()
         self.advanced = ipw.VBox()
         self.show_help = ipw.Checkbox(
-            value=False, description="Show explanations for advanced parameters", indent=False)
+            value=False, description="Show explanations for advanced parameters", indent=False
+        )
         self.show_help.observe(self._toggle_help, names="value")
 
         self.code_pair = ipw.Dropdown(
-            description="Execution target", style={"description_width": "125px"},
-            layout=ipw.Layout(width="700px"))
-        self.label = ipw.Text(value="ITensor spin spectrum", description="Label",
-                              style={"description_width": "125px"},
-                              layout=ipw.Layout(width="700px"))
+            description="Execution target",
+            style={"description_width": "125px"},
+            layout=ipw.Layout(width="700px"),
+        )
+        self.label = ipw.Text(
+            value="ITensor spin spectrum",
+            description="Label",
+            style={"description_width": "125px"},
+            layout=ipw.Layout(width="700px"),
+        )
         self.description = ipw.Textarea(
             value="Submitted with the AiiDAlab ITensor spin-spectra app.",
-            description="Description", style={"description_width": "125px"},
-            layout=ipw.Layout(width="700px", height="72px"))
+            description="Description",
+            style={"description_width": "125px"},
+            layout=ipw.Layout(width="700px", height="72px"),
+        )
         cpu_count = max(1, len(os.sched_getaffinity(0)))
-        self.gs_threads = ipw.BoundedIntText(value=min(8, cpu_count), min=1, max=288,
-                                             description="GS threads")
-        self.max_nodes = ipw.BoundedIntText(value=1, min=1, max=1000,
-                                            description="Maximum nodes")
-        self.max_processes = ipw.BoundedIntText(value=min(4, cpu_count), min=1, max=288,
-                                                description="Max processes/node")
-        self.max_threads = ipw.BoundedIntText(value=min(2, cpu_count), min=1, max=288,
-                                              description="Max threads/process")
-        self.wallclock = ipw.BoundedFloatText(value=3.0, min=0.05, max=24.0, step=0.25,
-                                              description="Walltime (hours)")
+        self.gs_threads = ipw.BoundedIntText(
+            value=min(8, cpu_count), min=1, max=288, description="GS threads"
+        )
+        self.max_nodes = ipw.BoundedIntText(
+            value=1, min=1, max=1000, description="Max nodes/sector"
+        )
+        self.max_total_nodes = ipw.BoundedIntText(
+            value=1, min=1, max=1000, description="Max nodes total"
+        )
+        self.max_concurrent_sectors = ipw.BoundedIntText(
+            value=1, min=1, max=1000, description="Concurrent sectors"
+        )
+        self.max_processes = ipw.BoundedIntText(
+            value=min(4, cpu_count), min=1, max=288, description="Max processes/node"
+        )
+        self.max_threads = ipw.BoundedIntText(
+            value=min(2, cpu_count), min=1, max=288, description="Max threads/process"
+        )
+        self.wallclock = ipw.BoundedFloatText(
+            value=3.0, min=0.05, max=24.0, step=0.25, description="Walltime (hours)"
+        )
         self.partition = ipw.Text(value="local", description="Partition")
-        self.max_segments = ipw.BoundedIntText(value=6, min=1, max=100,
-                                               description="Maximum segments")
-        self.max_node_hours = ipw.BoundedFloatText(value=24.0, min=0.05, max=100000.0,
-                                                   description="Maximum node-hours")
-        self.checkpoint_every = ipw.BoundedIntText(value=10, min=1, max=10000,
-                                                   description="Checkpoint interval")
-        self.max_stalled = ipw.BoundedIntText(value=1, min=1, max=20,
-                                              description="Stalled segments")
-        self.max_failed = ipw.BoundedIntText(value=1, min=0, max=20,
-                                             description="Failed segments")
-        execution = ipw.VBox([
-            ipw.HTML("<div class='its-note'>These are ceilings. After the ground state, "
-                     "the WorkChain selects the actual spectral layout.</div>"),
-            self.code_pair, self.label, self.description,
-            ipw.HBox([self.gs_threads, self.wallclock]),
-            ipw.HBox([self.max_nodes, self.max_processes, self.max_threads]),
-            ipw.HBox([self.partition, self.max_segments, self.max_node_hours]),
-            ipw.HBox([self.checkpoint_every, self.max_stalled, self.max_failed]),
-        ])
+        self.max_segments = ipw.BoundedIntText(
+            value=6, min=1, max=100, description="Maximum segments"
+        )
+        self.max_node_hours = ipw.BoundedFloatText(
+            value=24.0, min=0.05, max=100000.0, description="Maximum node-hours"
+        )
+        self.checkpoint_every = ipw.BoundedIntText(
+            value=10, min=1, max=10000, description="Checkpoint interval"
+        )
+        self.max_stalled = ipw.BoundedIntText(
+            value=1, min=1, max=20, description="Stalled segments"
+        )
+        self.max_failed = ipw.BoundedIntText(value=1, min=0, max=20, description="Failed segments")
+        execution = ipw.VBox(
+            [
+                ipw.HTML(
+                    "<div class='its-note'>These are ceilings. After the ground state, "
+                    "the WorkChain selects the actual spectral layout.</div>"
+                ),
+                self.code_pair,
+                self.label,
+                self.description,
+                ipw.HBox([self.gs_threads, self.wallclock]),
+                ipw.HBox([self.max_nodes, self.max_total_nodes, self.max_concurrent_sectors]),
+                ipw.HBox([self.max_processes, self.max_threads]),
+                ipw.HBox([self.partition, self.max_segments, self.max_node_hours]),
+                ipw.HBox([self.checkpoint_every, self.max_stalled, self.max_failed]),
+            ]
+        )
         self.tabs = ipw.Tab(children=[self.basic, self.advanced, execution])
         for index, title in enumerate(("Physics", "Advanced", "Execution")):
             self.tabs.set_title(index, title)
 
-        self.submit_button = ipw.Button(description="Submit simulation", icon="paper-plane",
-                                        button_style="primary")
+        self.submit_button = ipw.Button(
+            description="Submit simulation", icon="paper-plane", button_style="primary"
+        )
         self.submit_button.on_click(self._submit)
         self.status = ipw.HTML()
         self._model_changed()
         self.refresh_codes()
-        super().__init__([
-            hero("New ITensor spin simulation",
-                 "Configure a Hamiltonian and submit the complete restartable AiiDA WorkChain."),
-            self.model, self.model_help, self.tabs,
-            ipw.HBox([self.submit_button, self.status]),
-        ])
+        super().__init__(
+            [
+                hero(
+                    "New ITensor spin simulation",
+                    "Configure a Hamiltonian and submit the complete restartable AiiDA WorkChain.",
+                ),
+                self.model,
+                self.model_help,
+                self.tabs,
+                ipw.HBox([self.submit_button, self.status]),
+            ]
+        )
 
     def _model_changed(self, _=None):
         model = MODEL_REGISTRY[self.model.value]
         old = {key: widget.value for key, widget in self.inputs.items()}
-        self.inputs, basic_rows, advanced_rows, self.help_widgets = {}, [self.center], [], []
+        basic_rows = [self.center] if self.model.value != MIXED_MODEL_IDENTIFIER else []
+        advanced_rows = []
+        self.inputs, self.help_widgets = {}, []
         for item in model.basic:
             widget = parameter_widget(item)
             if item.key in old:
                 widget.value = old[item.key]
             self.inputs[item.key] = widget
-            basic_rows.append(ipw.VBox([
-                widget, ipw.HTML(f"<div class='its-help'>{html.escape(item.help)}</div>")]))
+            basic_rows.append(
+                ipw.VBox(
+                    [
+                        widget,
+                        ipw.HTML(f'<div class="its-help">{html.escape(item.help)}</div>'),
+                    ]
+                )
+            )
         for item in model.advanced:
             widget = parameter_widget(item)
             if item.key in old:
                 widget.value = old[item.key]
             self.inputs[item.key] = widget
             help_widget = ipw.HTML(
-                f"<div class='its-help'>{html.escape(item.help)}</div>",
-                layout=ipw.Layout(display="none"))
+                f'<div class="its-help">{html.escape(item.help)}</div>',
+                layout=ipw.Layout(display="none"),
+            )
             self.help_widgets.append(help_widget)
             advanced_rows.append(ipw.VBox([widget, help_widget]))
+        basic_rows.append(self.sector_box)
         self.basic.children = tuple(basic_rows)
         self.advanced.children = (self.show_help, *advanced_rows)
         self.model_help.value = (
-            f"<div class='its-note'><b>{html.escape(model.label)}</b><br>"
-            f"{html.escape(model.description)}</div>")
-        self.inputs["length"].observe(self._length_changed, names="value")
+            f'<div class="its-note"><b>{html.escape(model.label)}</b><br>'
+            f"{html.escape(model.description)}</div>"
+        )
+        if self.model.value == MIXED_MODEL_IDENTIFIER:
+            self.inputs["site_spins"].observe(self._chain_changed, names="value")
+        else:
+            self.inputs["length"].observe(self._length_changed, names="value")
         self._apply_center()
+        self._update_sector_choices()
 
     def _toggle_help(self, change):
         for widget in self.help_widgets:
@@ -183,8 +279,11 @@ class SubmissionWidget(ipw.VBox):
     def _length_changed(self, _):
         self._apply_center()
 
+    def _chain_changed(self, _):
+        self._update_sector_choices()
+
     def _apply_center(self):
-        if not self.inputs:
+        if "length" not in self.inputs or "impurity_site" not in self.inputs:
             return
         length, impurity = self.inputs["length"], self.inputs["impurity_site"]
         impurity.max = length.value
@@ -193,6 +292,62 @@ class SubmissionWidget(ipw.VBox):
             impurity.value = (length.value + 1) // 2
         else:
             impurity.value = min(impurity.value, length.value)
+
+    @staticmethod
+    def _sector_label(twice_sz):
+        if twice_sz == 0:
+            value = "0"
+        elif twice_sz % 2 == 0:
+            value = f"{twice_sz // 2:+d}"
+        else:
+            value = f"{twice_sz:+d}/2"
+        return f"Sz = {value}   (2Sz = {twice_sz:+d})"
+
+    def _update_sector_choices(self):
+        if self.model.value != MIXED_MODEL_IDENTIFIER:
+            self.sectors.options = [(self._sector_label(1) + " — fixed by model", 1)]
+            self.sectors.value = (1,)
+            self.sectors.disabled = True
+            self.nonnegative_sectors.disabled = True
+            self.all_sectors.disabled = True
+            self.sector_help.value = (
+                '<div class="its-help">The original impurity adapter prepares '
+                "Sz=+1/2; transverse spectral channels access adjacent sectors.</div>"
+            )
+            return
+
+        try:
+            allowed = allowed_twice_sz_sectors(self.inputs["site_spins"].value)
+        except ValueError as exception:
+            self.sectors.options = []
+            self.sectors.value = ()
+            self.sectors.disabled = True
+            self.nonnegative_sectors.disabled = True
+            self.all_sectors.disabled = True
+            self.sector_help.value = f'<div class="its-error">{html.escape(str(exception))}</div>'
+            return
+
+        previous = tuple(value for value in self.sectors.value if value in allowed)
+        default = min((value for value in allowed if value >= 0), key=abs)
+        self.sectors.options = [(self._sector_label(value), value) for value in allowed]
+        self.sectors.value = previous or (default,)
+        self.sectors.disabled = False
+        self.nonnegative_sectors.disabled = False
+        self.all_sectors.disabled = False
+        self.sector_help.value = (
+            '<div class="its-help">Every selected sector receives a lightweight DMRG '
+            "energy scan. Full Chebyshev spectra are then run automatically only for "
+            "sectors within max(k<sub>B</sub>T/5, the energy precision) of the global minimum. "
+            "For this zero-field isotropic model, positive and negative sectors are "
+            "spin-inversion partners; the nonnegative shortcut avoids redundant scans.</div>"
+        )
+
+    def _select_nonnegative_sectors(self, _):
+        allowed = [value for _label, value in self.sectors.options]
+        self.sectors.value = tuple(value for value in allowed if value >= 0)
+
+    def _select_all_sectors(self, _):
+        self.sectors.value = tuple(value for _label, value in self.sectors.options)
 
     def refresh_codes(self):
         found = find_code_pairs()
@@ -210,6 +365,8 @@ class SubmissionWidget(ipw.VBox):
         return {
             "ground_state_threads": self.gs_threads.value,
             "max_nodes": self.max_nodes.value,
+            "max_total_nodes": self.max_total_nodes.value,
+            "max_concurrent_sectors": self.max_concurrent_sectors.value,
             "max_processes_per_node": self.max_processes.value,
             "max_threads_per_process": self.max_threads.value,
             "wallclock_seconds": wallclock,
@@ -227,11 +384,21 @@ class SubmissionWidget(ipw.VBox):
         self.status.value = "<span class='its-warn'>Validating…</span>"
         try:
             parameters = collect_parameters(
-                self.model.value, {key: widget.value for key, widget in self.inputs.items()})
+                self.model.value, {key: widget.value for key, widget in self.inputs.items()}
+            )
+            requested_sectors = (
+                list(self.sectors.value) if self.model.value == MIXED_MODEL_IDENTIFIER else None
+            )
+            if requested_sectors == []:
+                raise ValueError("Select at least one total-Sz sector")
             builder = build_workchain(
-                code_pair=self.pairs[self.code_pair.value], label=self.label.value,
-                description=self.description.value, parameters=parameters,
-                execution=self.execution_values())
+                code_pair=self.pairs[self.code_pair.value],
+                label=self.label.value,
+                description=self.description.value,
+                parameters=parameters,
+                execution=self.execution_values(),
+                requested_sectors=requested_sectors,
+            )
             node = submit_workchain(builder, self.model.value)
         except Exception as exc:  # noqa: BLE001 -- notebook boundary shows backend errors
             self.status.value = f"<span class='its-error'>{html.escape(str(exc))}</span>"
@@ -239,7 +406,8 @@ class SubmissionWidget(ipw.VBox):
             self.status.value = (
                 f"<span class='its-ok'>Submitted {html.escape(node.label)} "
                 f"(UUID {str(node.uuid)[:8]}…). "
-                "<a href='./search.ipynb' target='_blank'>Open search</a></span>")
+                "<a href='./search.ipynb' target='_blank'>Open search</a></span>"
+            )
         finally:
             self.submit_button.disabled = False
 
@@ -251,22 +419,28 @@ class SearchWidget(ipw.VBox):
         load_profile()
         self.label_filter = ipw.Text(description="Label contains")
         self.model_filter = ipw.Dropdown(
-            description="Model", options=[("All", "")] +
-            [(model.label, key) for key, model in MODEL_REGISTRY.items()])
-        self.length_filter = ipw.BoundedIntText(value=0, min=0, max=1001,
-                                                description="L (0 = all)")
+            description="Model",
+            options=[("All", "")] + [(model.label, key) for key, model in MODEL_REGISTRY.items()],
+        )
+        self.length_filter = ipw.BoundedIntText(value=0, min=0, max=1001, description="L (0 = all)")
         self.state_filter = ipw.Dropdown(
             description="Status",
-            options=["All", "Running", "Finished", "Paused", "Excepted", "Killed"])
+            options=["All", "Running", "Finished", "Paused", "Excepted", "Killed"],
+        )
         self.button = ipw.Button(description="Search", icon="search", button_style="info")
         self.button.on_click(self.refresh)
         self.output = ipw.HTML()
-        super().__init__([
-            hero("Search spin calculations",
-                 "Open the scientific viewer for any completed ITensor spectrum."),
-            ipw.HBox([self.label_filter, self.model_filter]),
-            ipw.HBox([self.length_filter, self.state_filter, self.button]), self.output,
-        ])
+        super().__init__(
+            [
+                hero(
+                    "Search spin calculations",
+                    "Open the scientific viewer for any completed ITensor spectrum.",
+                ),
+                ipw.HBox([self.label_filter, self.model_filter]),
+                ipw.HBox([self.length_filter, self.state_filter, self.button]),
+                self.output,
+            ]
+        )
         self.refresh()
 
     def refresh(self, _=None):
@@ -280,49 +454,74 @@ class SearchWidget(ipw.VBox):
                 continue
             if self.state_filter.value != "All" and record.state != self.state_filter.value:
                 continue
-            css = ("its-ok" if record.state == "Finished" else
-                   "its-error" if record.state in {"Excepted", "Killed"} else "its-warn")
-            action = (f"<a href='./view.ipynb?uuid={record.uuid}' target='_blank'>Open results</a>"
-                      if record.has_results else "—")
+            css = (
+                "its-ok"
+                if record.state == "Finished"
+                else "its-error"
+                if record.state in {"Excepted", "Killed"}
+                else "its-warn"
+            )
+            action = (
+                f"<a href='./view.ipynb?uuid={record.uuid}' target='_blank'>Open results</a>"
+                if record.has_results
+                else "—"
+            )
+            sectors = ", ".join(format_twice_sz(value) for value in record.sectors) or "—"
             rows.append(
                 f"<tr><td>{html.escape(record.label)}</td>"
                 f"<td>{html.escape(record.model_label)}</td>"
                 f"<td>{record.length if record.length is not None else '—'}</td>"
                 f"<td>{record.impurity_site if record.impurity_site is not None else '—'}</td>"
+                f"<td>{html.escape(sectors)}</td>"
                 f"<td><span class='{css}'>{record.state}</span></td>"
                 f"<td>{record.progress}</td>"
                 f"<td><code title='{record.uuid}'>{record.uuid[:8]}…</code></td>"
-                f"<td>{action}</td></tr>")
+                f"<td>{action}</td></tr>"
+            )
         if not rows:
             self.output.value = "<div class='its-note'>No matching calculations.</div>"
             return
         self.output.value = (
             "<table class='its-table'><thead><tr><th>Label</th><th>Model</th><th>L</th>"
-            "<th>Impurity</th><th>Status</th><th>Progress</th><th>UUID</th><th></th>"
-            "</tr></thead><tbody>" + "".join(rows) + "</tbody></table>")
+            "<th>Impurity</th><th>Sz sectors</th><th>Status</th><th>Progress</th>"
+            "<th>UUID</th><th></th>"
+            "</tr></thead><tbody>" + "".join(rows) + "</tbody></table>"
+        )
 
 
 class ResultsViewer(ipw.VBox):
-    """Scientific result viewer without provenance or resource-plan panels."""
+    """Scientific result viewer supporting single-sector and ensemble outputs."""
 
     def __init__(self, uuid=None):
         load_profile()
         self.node, self.spectra, self.timings = None, {}, []
+        self.output_nodes = {}
+        self.ensemble_summary = None
+        self._loading = False
         completed = [record for record in query_records() if record.has_results]
         self.calculation = ipw.Dropdown(
             description="Calculation",
             options=[(f"{item.label} · {item.uuid[:8]}…", item.uuid) for item in completed],
-            layout=ipw.Layout(width="720px"))
+            layout=ipw.Layout(width="720px"),
+        )
         available = {value for _, value in self.calculation.options}
         if uuid in available:
             self.calculation.value = uuid
-        self.load_button = ipw.Button(description="Load results", icon="bar-chart",
-                                      button_style="info")
+        self.load_button = ipw.Button(
+            description="Load results", icon="bar-chart", button_style="info"
+        )
         self.load_button.on_click(self.load)
         self.summary = ipw.HTML()
+        self.sector = ipw.Dropdown(description="Sz sector")
+        self.sector.observe(self._sector_changed, names="value")
         self.state = ipw.Dropdown(description="GS state")
-        self.kind = ipw.ToggleButtons(options=[
-            ("Heatmap", "heatmap"), ("Selected sites", "lines"), ("Task timings", "timings")])
+        self.kind = ipw.ToggleButtons(
+            options=[
+                ("Heatmap", "heatmap"),
+                ("Selected sites", "lines"),
+                ("Task timings", "timings"),
+            ]
+        )
         self.sites = ipw.SelectMultiple(description="Sites", rows=5)
         for widget in (self.state, self.kind, self.sites):
             widget.observe(self.plot, names="value")
@@ -333,13 +532,20 @@ class ResultsViewer(ipw.VBox):
         self.diagnostics = ipw.HTML()
         self.diagnostics_box = ipw.Accordion(children=[self.diagnostics], selected_index=None)
         self.diagnostics_box.set_title(0, "Diagnostics")
-        super().__init__([
-            hero("ITensor spin-spectrum results",
-                 "Ground-state energies, local spectra, and task timings."),
-            ipw.HBox([self.calculation, self.load_button]), self.summary,
-            ipw.HBox([self.state, self.kind, self.sites]), self.plot_output,
-            ipw.HBox([self.download_button, self.download_output]), self.diagnostics_box,
-        ])
+        super().__init__(
+            [
+                hero(
+                    "ITensor spin-spectrum results",
+                    "Ground-state energies, sector-resolved spectra, and task timings.",
+                ),
+                ipw.HBox([self.calculation, self.load_button]),
+                self.summary,
+                ipw.HBox([self.sector, self.state, self.kind, self.sites]),
+                self.plot_output,
+                ipw.HBox([self.download_button, self.download_output]),
+                self.diagnostics_box,
+            ]
+        )
         if self.calculation.options:
             self.load()
 
@@ -349,39 +555,181 @@ class ResultsViewer(ipw.VBox):
             return
         node = orm.load_node(self.calculation.value)
         self.node = node
-        if not node.is_finished_ok or "spectrum" not in node.outputs:
+        is_ensemble = node.process_label == "SpinSectorEnsembleWorkChain"
+        result_label = "sector_spectra" if is_ensemble else "spectrum"
+        if not node.is_finished_ok or result_label not in node.outputs:
             self.summary.value = "<div class='its-error'>No complete spectrum is available.</div>"
             self.show_diagnostics(node)
             return
-        gs = parse_ground_state_summary(read_singlefile(node, "ground_state_summary"))
-        self.spectra = parse_spectrum(read_singlefile(node, "spectrum"))
-        self.timings = parse_task_timings(read_singlefile(node, "task_timings"))
-        status = node.outputs.final_status.get_dict()
-        metadata = node.outputs.ground_state_metadata.get_dict()
+
+        self._loading = True
+        if is_ensemble:
+            self.ensemble_summary = (
+                node.outputs.sector_summary.get_dict()
+                if "sector_summary" in node.outputs
+                else None
+            )
+            required = {
+                "sector_ground_state_summaries",
+                "sector_metadata",
+                "sector_spectra",
+                "sector_task_timings",
+            }
+            missing = required - set(node.outputs)
+            if missing:
+                self.summary.value = (
+                    "<div class='its-error'>This ensemble predates complete viewer outputs: "
+                    + html.escape(", ".join(sorted(missing)))
+                    + ".</div>"
+                )
+                self._loading = False
+                return
+            plan = node.outputs.sector_plan.get_dict()
+            labels = plan["sector_labels"]
+            sectors = plan["requested_sectors"]
+            available = set(node.outputs.sector_spectra)
+            options = [
+                (f"Sz = {format_twice_sz(sector)}", label)
+                for sector, label in zip(sectors, labels, strict=True)
+                if label in available
+            ]
+            previous = self.sector.value
+            self.sector.options = options
+            if previous in {value for _label, value in options}:
+                self.sector.value = previous
+            elif options:
+                self.sector.value = options[0][1]
+            self.sector.disabled = len(options) <= 1
+        else:
+            self.ensemble_summary = None
+            self.sector.options = [("Model default", "__single__")]
+            self.sector.value = "__single__"
+            self.sector.disabled = True
+        self._loading = False
+        self.show_diagnostics(node)
+        self._load_selected_sector()
+
+    def _sector_changed(self, _):
+        if not self._loading and self.node is not None:
+            self._load_selected_sector()
+
+    def _load_selected_sector(self):
+        if self.node is None or self.sector.value is None:
+            return
+        node = self.node
+        is_ensemble = node.process_label == "SpinSectorEnsembleWorkChain"
+        if is_ensemble:
+            key = self.sector.value
+            metadata_node = node.outputs.sector_metadata[key]
+            self.output_nodes = {
+                "ground_state_summary": node.outputs.sector_ground_state_summaries[key],
+                "spectrum": node.outputs.sector_spectra[key],
+                "task_timings": node.outputs.sector_task_timings[key],
+            }
+            if (
+                "sector_collection_reports" in node.outputs
+                and key in node.outputs.sector_collection_reports
+            ):
+                self.output_nodes["collection_report"] = node.outputs.sector_collection_reports[key]
+            metadata = metadata_node.get_dict()
+            status = {
+                "completed_tasks": metadata["total_tasks"],
+                "total_tasks": metadata["total_tasks"],
+            }
+        else:
+            self.output_nodes = {
+                label: getattr(node.outputs, label)
+                for label in (
+                    "ground_state_summary",
+                    "spectrum",
+                    "task_timings",
+                    "collection_report",
+                )
+                if label in node.outputs
+            }
+            metadata = node.outputs.ground_state_metadata.get_dict()
+            status = node.outputs.final_status.get_dict()
+
+        gs = parse_ground_state_summary(
+            read_singlefile_data(self.output_nodes["ground_state_summary"])
+        )
+        self.spectra = parse_spectrum(read_singlefile_data(self.output_nodes["spectrum"]))
+        self.timings = parse_task_timings(read_singlefile_data(self.output_nodes["task_timings"]))
         gs_energy = (gs.symmetrized_energies_meV or gs.energies_meV)[0]
         rows = []
         for index, energy in enumerate(gs.energies_meV):
             spin = gs.spins[index] if index < len(gs.spins) else float("nan")
             spin_z = gs.spin_z[index] if index < len(gs.spin_z) else float("nan")
-            rows.append(f"<tr><td>{index}</td><td>{energy:.10f}</td>"
-                        f"<td>{spin:.6g}</td><td>{spin_z:.6g}</td></tr>")
+            rows.append(
+                f"<tr><td>{index}</td><td>{energy:.10f}</td>"
+                f"<td>{spin:.6g}</td><td>{spin_z:.6g}</td></tr>"
+            )
         highest = "—" if gs.highest_energy_meV is None else f"{gs.highest_energy_meV:.8f} meV"
+        target = metadata.get("target_twice_sz")
+        sector_metric = (
+            ""
+            if target is None
+            else (
+                "<div class='its-metric'><b>Sz sector</b>"
+                f"<span>{html.escape(format_twice_sz(target))}</span></div>"
+            )
+        )
+        scan_overview = ""
+        if is_ensemble and self.ensemble_summary:
+            scan_rows = []
+            global_energy = self.ensemble_summary.get("global_ground_energy_meV")
+            for item in self.ensemble_summary.get("results", []):
+                energy = item.get("ground_energy_meV")
+                delta = (
+                    "—"
+                    if energy is None or global_energy is None
+                    else f"{energy - global_energy:.10g}"
+                )
+                energy_text = "—" if energy is None else f"{energy:.10f}"
+                spectrum_state = item.get("spectrum_state")
+                if spectrum_state is None:
+                    spectrum_state = (
+                        "complete" if item.get("state") == "complete" else "not available"
+                    )
+                scan_rows.append(
+                    "<tr>"
+                    f"<td>{html.escape(format_twice_sz(item['target_twice_sz']))}</td>"
+                    f"<td>{energy_text}</td><td>{delta}</td>"
+                    f"<td>{html.escape(str(spectrum_state).replace('_', ' '))}</td>"
+                    "</tr>"
+                )
+            window = self.ensemble_summary.get("selection_window_meV")
+            window_text = "—" if window is None else f"{window:.6g} meV"
+            scan_overview = (
+                "<h3>Sector energy scan</h3>"
+                f"<div class='its-help'>Spectral selection window: {window_text}. "
+                "Sectors marked not selected retain their DMRG energy result but do "
+                "not run the present nonnegative-frequency Chebyshev stage.</div>"
+                "<table class='its-table'><thead><tr><th>Sz</th>"
+                "<th>Lowest energy (meV)</th><th>ΔE from global minimum (meV)</th>"
+                "<th>Spectrum</th></tr></thead><tbody>"
+                + "".join(scan_rows)
+                + "</tbody></table>"
+            )
+
         self.summary.value = (
-            "<div class='its-metrics'>"
+            scan_overview
+            + "<div class='its-metrics'>"
             f"<div class='its-metric'><b>Chain length</b><span>{metadata['length']}</span></div>"
-            f"<div class='its-metric'><b>Ground-state energy</b><span>{gs_energy:.8f} meV</span></div>"
+            + sector_metric
+            + f"<div class='its-metric'><b>Ground-state energy</b><span>{gs_energy:.8f} meV</span></div>"
             f"<div class='its-metric'><b>Highest energy</b><span>{highest}</span></div>"
             f"<div class='its-metric'><b>Spectral tasks</b><span>"
             f"{status['completed_tasks']}/{status['total_tasks']}</span></div></div>"
             "<table class='its-table'><thead><tr><th>State</th><th>Energy (meV)</th>"
-            "<th>S</th><th>Sz</th></tr></thead><tbody>" + "".join(rows) + "</tbody></table>")
+            "<th>S</th><th>Sz</th></tr></thead><tbody>" + "".join(rows) + "</tbody></table>"
+        )
         states = sorted(self.spectra)
         self.state.options = [(f"State {value}", value) for value in states]
         sites = sorted(self.spectra[states[0]])
         self.sites.options = sites
-        impurity = int(metadata["impurity_site"])
-        self.sites.value = tuple(dict.fromkeys((sites[0], impurity, sites[-1])))
-        self.show_diagnostics(node)
+        focal_site = int(metadata.get("impurity_site", sites[(len(sites) - 1) // 2]))
+        self.sites.value = tuple(dict.fromkeys((sites[0], focal_site, sites[-1])))
         self.plot()
 
     def plot(self, _=None):
@@ -394,26 +742,47 @@ class ResultsViewer(ipw.VBox):
             if self.kind.value == "heatmap":
                 omega = data[sites[0]][0]
                 matrix = np.column_stack([data[site][1] for site in sites])
-                image = axis.imshow(matrix, origin="lower", aspect="auto",
-                                    extent=[sites[0]-0.5, sites[-1]+0.5,
-                                            omega[0], omega[-1]], cmap="magma")
+                image = axis.imshow(
+                    matrix,
+                    origin="lower",
+                    aspect="auto",
+                    extent=[sites[0] - 0.5, sites[-1] + 0.5, omega[0], omega[-1]],
+                    cmap="magma",
+                )
                 fig.colorbar(image, ax=axis, label="χ")
-                axis.set(xlabel="Site", ylabel="ω (meV)", title="Local spin spectral function")
+                axis.set(
+                    xlabel="Site",
+                    ylabel="ω (meV)",
+                    title="Local spin spectral function",
+                )
             elif self.kind.value == "lines":
-                selected = self.sites.value or (sites[(len(sites)-1)//2],)
+                selected = self.sites.value or (sites[(len(sites) - 1) // 2],)
                 for site in selected:
                     axis.plot(*data[site], label=f"site {site}")
-                axis.set(xlabel="ω (meV)", ylabel="χ", title="Selected local spectra")
+                axis.set(
+                    xlabel="ω (meV)",
+                    ylabel="χ",
+                    title="Selected local spectra",
+                )
                 axis.grid(alpha=0.2)
                 axis.legend()
             else:
                 colors = {"zz": "#2a6fbb", "pm": "#e07a32", "mp": "#2a9d65"}
                 for channel in ("zz", "pm", "mp"):
                     rows = [row for row in self.timings if row["channel"] == channel]
-                    axis.scatter([row["site"] for row in rows],
-                                 [row["seconds"] for row in rows],
-                                 s=28, alpha=0.8, color=colors[channel], label=channel)
-                axis.set(xlabel="Site", ylabel="Task time (s)", title="Spectral task timings")
+                    axis.scatter(
+                        [row["site"] for row in rows],
+                        [row["seconds"] for row in rows],
+                        s=28,
+                        alpha=0.8,
+                        color=colors[channel],
+                        label=channel,
+                    )
+                axis.set(
+                    xlabel="Site",
+                    ylabel="Task time (s)",
+                    title="Spectral task timings",
+                )
                 axis.grid(alpha=0.2)
                 axis.legend(title="Channel")
             display(fig)
@@ -422,12 +791,16 @@ class ResultsViewer(ipw.VBox):
     def show_diagnostics(self, node):
         if node.is_finished_ok:
             self.diagnostics.value = (
-                "<div class='its-note'>The WorkChain completed without reported errors.</div>")
+                "<div class='its-note'>The WorkChain completed without reported errors.</div>"
+            )
             return
-        messages = [f"{entry.time}: {entry.levelname}: {entry.message}"
-                    for entry in orm.Log.collection.get_logs_for(node)]
-        self.diagnostics.value = "<pre>" + html.escape("\n".join(messages) or
-                                                        "No log messages.") + "</pre>"
+        messages = [
+            f"{entry.time}: {entry.levelname}: {entry.message}"
+            for entry in orm.Log.collection.get_logs_for(node)
+        ]
+        self.diagnostics.value = (
+            "<pre>" + html.escape("\n".join(messages) or "No log messages.") + "</pre>"
+        )
         self.diagnostics_box.selected_index = 0
 
     def downloads(self, _):
@@ -435,12 +808,10 @@ class ResultsViewer(ipw.VBox):
             return
         target = Path("/home/jovyan/exports/itensor-spin") / str(self.node.uuid)
         target.mkdir(parents=True, exist_ok=True)
+        prefix = "" if self.sector.value == "__single__" else f"{self.sector.value}_"
         links = []
-        for label in ("ground_state_summary", "spectrum", "task_timings", "collection_report"):
-            if label not in self.node.outputs:
-                continue
-            source = getattr(self.node.outputs, label)
-            destination = target / source.filename
+        for source in self.output_nodes.values():
+            destination = target / f"{prefix}{source.filename}"
             with source.open(mode="rb") as src, destination.open("wb") as dst:
                 dst.write(src.read())
             links.append(FileLink(destination))

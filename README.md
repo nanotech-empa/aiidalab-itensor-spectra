@@ -1,17 +1,34 @@
 # AiiDAlab ITensor spin spectra
 
-A small AiiDAlab application for the validated aiida-itensor-spin WorkChain.
+A compact AiiDAlab application for the validated aiida-itensor-spin
+WorkChains. Scientific CalcJobs, parsers, Julia code, checkpointing, and restart
+logic remain in the backend package.
 
-The app deliberately contains no scientific CalcJob, parser, Julia template, or restart logic.
-Those belong to the aiida-itensor-spin backend. This package provides:
+The interface provides:
 
-- a model-aware submission form;
-- a compact search page for SpinChainWorkChain calculations;
-- a scientific results viewer with spectral and timing plots.
+- the original spin-1 chain with one spin-1/2 impurity;
+- a general nearest-neighbour isotropic Heisenberg chain with per-site integer
+  or half-integer spins and per-bond exchange couplings;
+- automatic derivation and multi-selection of physically allowed total-Sz
+  sectors;
+- a two-stage, provenance-preserving sector-ensemble WorkChain that first
+  DMRG-scans all requested sector energies and then runs Chebyshev spectra only
+  for global/near-degenerate ground-state sectors, with global node and
+  concurrency ceilings;
+- compact search over single-sector and ensemble parents;
+- a result viewer with the complete sector-energy table plus switches between
+  the automatically selected sector spectra, plots, and task timings.
 
-The first registered Hamiltonian is the spin-1 Heisenberg chain with a spin-1/2 impurity,
-adapted from code by Gonçalo Catarina (@GCatarina).
+For the zero-field isotropic mixed-spin model, the form explains that positive
+and negative sectors are spin-inversion partners and offers a nonnegative-sector
+shortcut. The backend records every explicitly selected sector scan; sectors
+outside max(k_B*T/5, the DMRG energy precision) of the global minimum are shown
+as energy-only results instead of being silently removed.
 
-The three entry notebooks are submit.ipynb, search.ipynb, and view.ipynb. The app discovers
-compatible ground-state/spectral Code pairs by entry point, computer, and matching version
-suffix. It does not hard-code localhost or Daint Code UUIDs.
+The three entry notebooks are submit.ipynb, search.ipynb, and view.ipynb.
+Compatible ground-state/spectral Code pairs are discovered by entry point,
+computer, and matching version suffix; neither localhost nor Daint Code UUIDs
+are hard-coded.
+
+The spin-chain code is adapted from work by Gonçalo Catarina
+([@GCatarina](https://github.com/GCatarina)).
