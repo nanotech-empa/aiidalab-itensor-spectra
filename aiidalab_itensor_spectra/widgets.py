@@ -23,7 +23,7 @@ from .results import (
     parse_task_timings,
     read_singlefile_data,
 )
-from .search import query_records
+from .search import query_records, recovery_for_node
 
 STYLE = """
 <style>
@@ -425,7 +425,16 @@ class SearchWidget(ipw.VBox):
         self.length_filter = ipw.BoundedIntText(value=0, min=0, max=1001, description="L (0 = all)")
         self.state_filter = ipw.Dropdown(
             description="Status",
-            options=["All", "Running", "Finished", "Paused", "Excepted", "Killed"],
+            options=[
+                "All",
+                "Running",
+                "Finished",
+                "Recovered",
+                "Failed",
+                "Paused",
+                "Excepted",
+                "Killed",
+            ],
         )
         self.button = ipw.Button(description="Search", icon="search", button_style="info")
         self.button.on_click(self.refresh)
@@ -456,9 +465,9 @@ class SearchWidget(ipw.VBox):
                 continue
             css = (
                 "its-ok"
-                if record.state == "Finished"
+                if record.state in {"Finished", "Recovered"}
                 else "its-error"
-                if record.state in {"Excepted", "Killed"}
+                if record.state in {"Failed", "Excepted", "Killed"}
                 else "its-warn"
             )
             action = (
@@ -494,9 +503,10 @@ class ResultsViewer(ipw.VBox):
 
     def __init__(self, uuid=None):
         load_profile()
-        self.node, self.spectra, self.timings = None, {}, []
+        self.node, self.result_node, self.spectra, self.timings = None, None, {}, []
         self.output_nodes = {}
         self.ensemble_summary = None
+        self.recovery_note = ""
         self._loading = False
         completed = [record for record in query_records() if record.has_results]
         self.calculation = ipw.Dropdown(
@@ -554,13 +564,25 @@ class ResultsViewer(ipw.VBox):
             self.summary.value = "<div class='its-note'>No completed result is available.</div>"
             return
         node = orm.load_node(self.calculation.value)
+        recovery = recovery_for_node(node)
+        result_node = recovery or node
         self.node = node
+        self.result_node = result_node
         is_ensemble = node.process_label == "SpinSectorEnsembleWorkChain"
         result_label = "sector_spectra" if is_ensemble else "spectrum"
-        if not node.is_finished_ok or result_label not in node.outputs:
+        if not result_node.is_finished_ok or result_label not in result_node.outputs:
             self.summary.value = "<div class='its-error'>No complete spectrum is available.</div>"
-            self.show_diagnostics(node)
+            self.show_diagnostics(result_node)
             return
+        self.recovery_note = (
+            ""
+            if recovery is None
+            else (
+                "<div class='its-note'>The original parent stopped before collection. "
+                "These results were completed by recovery WorkChain "
+                f"<code>{recovery.uuid!s}</code>.</div>"
+            )
+        )
 
         self._loading = True
         if is_ensemble:
@@ -606,7 +628,7 @@ class ResultsViewer(ipw.VBox):
             self.sector.value = "__single__"
             self.sector.disabled = True
         self._loading = False
-        self.show_diagnostics(node)
+        self.show_diagnostics(result_node)
         self._load_selected_sector()
 
     def _sector_changed(self, _):
@@ -617,6 +639,7 @@ class ResultsViewer(ipw.VBox):
         if self.node is None or self.sector.value is None:
             return
         node = self.node
+        result_node = self.result_node or node
         is_ensemble = node.process_label == "SpinSectorEnsembleWorkChain"
         if is_ensemble:
             key = self.sector.value
@@ -637,18 +660,16 @@ class ResultsViewer(ipw.VBox):
                 "total_tasks": metadata["total_tasks"],
             }
         else:
-            self.output_nodes = {
-                label: getattr(node.outputs, label)
-                for label in (
-                    "ground_state_summary",
-                    "spectrum",
-                    "task_timings",
-                    "collection_report",
+            self.output_nodes = {}
+            if "ground_state_summary" in node.outputs:
+                self.output_nodes["ground_state_summary"] = (
+                    node.outputs.ground_state_summary
                 )
-                if label in node.outputs
-            }
+            for label in ("spectrum", "task_timings", "collection_report"):
+                if label in result_node.outputs:
+                    self.output_nodes[label] = result_node.outputs[label]
             metadata = node.outputs.ground_state_metadata.get_dict()
-            status = node.outputs.final_status.get_dict()
+            status = result_node.outputs.final_status.get_dict()
 
         gs = parse_ground_state_summary(
             read_singlefile_data(self.output_nodes["ground_state_summary"])
@@ -713,7 +734,8 @@ class ResultsViewer(ipw.VBox):
             )
 
         self.summary.value = (
-            scan_overview
+            self.recovery_note
+            + scan_overview
             + "<div class='its-metrics'>"
             f"<div class='its-metric'><b>Chain length</b><span>{metadata['length']}</span></div>"
             + sector_metric
