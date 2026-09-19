@@ -3,10 +3,12 @@
 from dataclasses import dataclass
 
 from aiida import orm
+from aiida_itensor_spin.contracts import MODEL_IDENTIFIER
 
 from .models import MODEL_REGISTRY
 
 PROCESS_LABELS = ("SpinChainWorkChain", "SpinSectorEnsembleWorkChain")
+RECOVERY_PROCESS_LABEL = "SpinSpectraWorkChain"
 
 
 @dataclass(frozen=True)
@@ -31,7 +33,43 @@ def output_dict(node, label):
     return value.get_dict() if isinstance(value, orm.Dict) else None
 
 
-def latest_progress(node):
+def completed_recoveries_by_ground_state():
+    """Return the latest successful standalone spectral recovery per GS node."""
+    query = (
+        orm.QueryBuilder()
+        .append(
+            orm.WorkChainNode,
+            filters={"attributes.process_label": RECOVERY_PROCESS_LABEL},
+            project=["*"],
+        )
+        .order_by({orm.WorkChainNode: {"ctime": "asc"}})
+    )
+    recoveries = {}
+    for node in query.all(flat=True):
+        if not node.is_finished_ok or "spectrum" not in node.outputs:
+            continue
+        try:
+            ground_state = node.inputs.ground_state
+        except (AttributeError, KeyError):
+            continue
+        recoveries[str(ground_state.uuid)] = node
+    return recoveries
+
+
+def recovery_for_node(node, recoveries=None):
+    """Resolve a successful standalone continuation without changing provenance."""
+    if node.process_label != "SpinChainWorkChain" or "spectrum" in node.outputs:
+        return None
+    try:
+        ground_state = node.outputs.ground_state
+    except (AttributeError, KeyError):
+        return None
+    if recoveries is None:
+        recoveries = completed_recoveries_by_ground_state()
+    return recoveries.get(str(ground_state.uuid))
+
+
+def latest_progress(node, recovery=None):
     if node.process_label == "SpinSectorEnsembleWorkChain":
         requested = node.inputs.requested_sectors.get_list()
         summary = output_dict(node, "sector_summary")
@@ -62,8 +100,9 @@ def latest_progress(node):
             return f"{scanned}/{len(requested)} scans - {completed}/{len(selected)} spectra"
         return f"{scanned}/{len(requested)} scans"
 
+    target = recovery or node
     candidates = []
-    for item in [node, *node.called_descendants]:
+    for item in [target, *target.called_descendants]:
         status = output_dict(item, "final_status") or output_dict(item, "segment_status")
         if status:
             candidates.append(
@@ -88,16 +127,20 @@ def state_name(node):
         return "Killed"
     if bool(node.base.attributes.get("paused", False)):
         return "Paused"
+    if node.process_state and node.process_state.value == "finished":
+        return "Failed"
     return node.process_state.value.capitalize() if node.process_state else "Created"
 
 
-def record_from_node(node):
+def record_from_node(node, recoveries=None):
     try:
         params = node.inputs.ground_state_parameters.get_dict()
     except (AttributeError, KeyError):
         params = {}
-    identifier = str(params.get("model", "unknown"))
+    legacy_model = MODEL_IDENTIFIER if "impurity_site" in params else "unknown"
+    identifier = str(params.get("model", legacy_model))
     model = MODEL_REGISTRY.get(identifier)
+    recovery = recovery_for_node(node, recoveries)
     if node.process_label == "SpinSectorEnsembleWorkChain":
         sectors = tuple(node.inputs.requested_sectors.get_list())
         has_results = (
@@ -108,7 +151,9 @@ def record_from_node(node):
     else:
         sector = params.get("target_twice_sz")
         sectors = () if sector is None else (int(sector),)
-        has_results = node.is_finished_ok and "spectrum" in node.outputs
+        has_results = (
+            node.is_finished_ok and "spectrum" in node.outputs
+        ) or recovery is not None
     length = params.get("length")
     if length is None and isinstance(params.get("site_spins"), list):
         length = len(params["site_spins"])
@@ -120,13 +165,14 @@ def record_from_node(node):
         length,
         params.get("impurity_site"),
         sectors,
-        state_name(node),
-        latest_progress(node),
+        "Recovered" if recovery is not None else state_name(node),
+        latest_progress(node, recovery),
         has_results,
     )
 
 
 def query_records(limit=100):
+    recoveries = completed_recoveries_by_ground_state()
     query = (
         orm.QueryBuilder()
         .append(
@@ -137,4 +183,4 @@ def query_records(limit=100):
         .order_by({orm.WorkChainNode: {"ctime": "desc"}})
         .limit(limit)
     )
-    return [record_from_node(node) for node in query.all(flat=True)]
+    return [record_from_node(node, recoveries) for node in query.all(flat=True)]
