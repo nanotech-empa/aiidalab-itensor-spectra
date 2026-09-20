@@ -154,37 +154,67 @@ class SubmissionWidget(ipw.VBox):
             value=min(8, cpu_count), min=1, max=288, description="GS threads"
         )
         self.max_nodes = ipw.BoundedIntText(
-            value=1, min=1, max=1000, description="Max nodes/sector"
+            value=1, min=1, max=1000, description="Nodes/sector"
         )
         self.max_total_nodes = ipw.BoundedIntText(
-            value=1, min=1, max=1000, description="Max nodes total"
+            value=1, min=1, max=1000, description="Total nodes"
         )
         self.max_concurrent_sectors = ipw.BoundedIntText(
-            value=1, min=1, max=1000, description="Concurrent sectors"
+            value=1, min=1, max=1000, description="Parallel sectors"
         )
         self.max_processes = ipw.BoundedIntText(
-            value=min(4, cpu_count), min=1, max=288, description="Max processes/node"
+            value=min(4, cpu_count), min=1, max=288, description="Procs/node"
         )
         self.max_threads = ipw.BoundedIntText(
-            value=min(2, cpu_count), min=1, max=288, description="Max threads/process"
+            value=min(2, cpu_count), min=1, max=288, description="Threads/proc"
         )
         self.wallclock = ipw.BoundedFloatText(
-            value=3.0, min=0.05, max=24.0, step=0.25, description="Walltime (hours)"
+            value=3.0, min=0.05, max=24.0, step=0.25, description="Walltime (h)"
         )
         self.partition = ipw.Text(value="local", description="Partition")
         self.max_segments = ipw.BoundedIntText(
-            value=6, min=1, max=100, description="Maximum segments"
+            value=6, min=1, max=100, description="Max segments"
         )
         self.max_node_hours = ipw.BoundedFloatText(
-            value=24.0, min=0.05, max=100000.0, description="Maximum node-hours"
+            value=24.0, min=0.05, max=100000.0, description="Node-hours cap"
         )
         self.checkpoint_every = ipw.BoundedIntText(
-            value=10, min=1, max=10000, description="Checkpoint interval"
+            value=10, min=1, max=10000, description="Checkpoint every"
         )
         self.max_stalled = ipw.BoundedIntText(
-            value=1, min=1, max=20, description="Stalled segments"
+            value=1, min=1, max=20, description="Stall limit"
         )
-        self.max_failed = ipw.BoundedIntText(value=1, min=0, max=20, description="Failed segments")
+        self.max_failed = ipw.BoundedIntText(value=1, min=0, max=20, description="Failure limit")
+
+        execution_fields = (
+            self.gs_threads,
+            self.wallclock,
+            self.max_nodes,
+            self.max_processes,
+            self.max_threads,
+            self.max_total_nodes,
+            self.max_concurrent_sectors,
+            self.max_node_hours,
+            self.partition,
+            self.max_segments,
+            self.checkpoint_every,
+            self.max_stalled,
+            self.max_failed,
+        )
+        for field in execution_fields:
+            field.style.description_width = "120px"
+            field.layout = ipw.Layout(width="32%", min_width="285px")
+
+        execution_row_layout = ipw.Layout(
+            width="100%",
+            display="flex",
+            flex_flow="row wrap",
+            justify_content="space-between",
+        )
+
+        def execution_row(*fields):
+            return ipw.HBox(fields, layout=execution_row_layout)
+
         execution = ipw.VBox(
             [
                 ipw.HTML(
@@ -194,11 +224,20 @@ class SubmissionWidget(ipw.VBox):
                 self.code_pair,
                 self.label,
                 self.description,
-                ipw.HBox([self.gs_threads, self.wallclock]),
-                ipw.HBox([self.max_nodes, self.max_total_nodes, self.max_concurrent_sectors]),
-                ipw.HBox([self.max_processes, self.max_threads]),
-                ipw.HBox([self.partition, self.max_segments, self.max_node_hours]),
-                ipw.HBox([self.checkpoint_every, self.max_stalled, self.max_failed]),
+                execution_row(self.gs_threads, self.wallclock),
+                execution_row(self.max_nodes, self.max_processes, self.max_threads),
+                execution_row(
+                    self.max_total_nodes,
+                    self.max_concurrent_sectors,
+                    self.max_node_hours,
+                ),
+                execution_row(self.partition, self.max_segments, self.checkpoint_every),
+                execution_row(self.max_stalled, self.max_failed),
+                ipw.HTML(
+                    "<div class='its-help'><b>Abbreviations:</b> GS = ground state; "
+                    "procs = spectral worker processes. Node-hours cap and segment limits "
+                    "bound automatic continuation; the WorkChain may use less.</div>"
+                ),
             ]
         )
         self.tabs = ipw.Tab(children=[self.basic, self.advanced, execution])
