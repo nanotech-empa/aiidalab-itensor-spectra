@@ -122,6 +122,7 @@ def build_workchain(
             "ground_state_filename": "gs_checkpoint.jld2",
             "checkpoint_every": int(execution["checkpoint_every"]),
             "heartbeat_every": 1,
+            "spectral_cutoff": normalized_parameters["spectral_cutoff"],
         }
     )
     spectral_resources = normalize_resource_limits(
