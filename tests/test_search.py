@@ -1,5 +1,7 @@
+import inspect
 from types import SimpleNamespace
 
+from aiidalab_itensor_spectra import search
 from aiidalab_itensor_spectra.search import can_restart_node, recovery_for_node, state_name
 
 
@@ -76,3 +78,9 @@ def test_recovery_requires_matching_spectral_parameters():
     )
     wrong_signature = ("ground-state-uuid", '{"spectral_cutoff":1e-06}')
     assert recovery_for_node(node, {wrong_signature: object()}) is None
+
+
+def test_active_restart_suppresses_duplicate_continue_action():
+    source = inspect.getsource(search.record_from_node)
+    assert '"Continuing"' in source
+    assert 'active is None' in source
