@@ -177,3 +177,73 @@ def submit_workchain(builder, model):
         extras["requested_twice_sz_sectors"] = node.inputs.requested_sectors.get_list()
     node.base.extras.set_many(extras)
     return node
+
+
+def restart_source_nodes(node):
+    """Resolve supported immutable inputs for a spectral continuation."""
+    if node.process_label in {"SpinSpectraWorkChain", "SpinSpectraRestartWorkChain"}:
+        ground_state = node.inputs.ground_state
+        ground_state_metadata = node.inputs.ground_state_metadata
+        spectral_parameters = node.inputs.spectral_parameters
+    elif node.process_label == "SpinChainWorkChain":
+        ground_state = node.outputs.ground_state
+        ground_state_metadata = node.outputs.ground_state_metadata
+        spectral_parameters = node.inputs.spectral_parameters
+    else:
+        raise ValueError(f"{node.process_label} does not support spectral continuation")
+    try:
+        restart_folder = node.outputs.final_remote_folder
+    except (AttributeError, KeyError) as exception:
+        raise ValueError("Calculation has no preserved spectral RemoteData") from exception
+    return {
+        "ground_state": ground_state,
+        "ground_state_metadata": ground_state_metadata,
+        "spectral_parameters": spectral_parameters,
+        "restart_folder": restart_folder,
+    }
+
+
+def build_restart_workchain(*, source_node, code_pair, label, description, execution):
+    """Build the official inventory-first spectral restart WorkChain."""
+    source = restart_source_nodes(source_node)
+    code = orm.load_code(code_pair.spectral_uuid)
+    if source["restart_folder"].computer.uuid != code.computer.uuid:
+        raise ValueError("Selected execution target differs from the restart RemoteData computer")
+
+    wallclock = int(execution["wallclock_seconds"])
+    resource_limits = normalize_resource_limits(
+        {
+            "max_nodes": int(execution["max_nodes"]),
+            "max_processes_per_node": int(execution["max_processes_per_node"]),
+            "max_threads_per_process": int(execution["max_threads_per_process"]),
+            "wallclock_seconds": wallclock,
+            "internal_stop_seconds": int(execution["internal_stop_seconds"]),
+            "partition": str(execution["partition"]),
+        }
+    )
+    builder = WorkflowFactory("itensor_spin.spectra_restart").get_builder()
+    builder.metadata.label = label.strip() or f"Continuation of {source_node.label}"
+    builder.metadata.description = description.strip()
+    builder.code = code
+    builder.ground_state = source["ground_state"]
+    builder.ground_state_metadata = source["ground_state_metadata"]
+    builder.spectral_parameters = source["spectral_parameters"]
+    builder.resource_limits = orm.Dict(dict=resource_limits)
+    builder.restart_folder = source["restart_folder"]
+    builder.max_segments = orm.Int(int(execution["max_segments"]))
+    builder.max_node_hours = orm.Float(float(execution["max_node_hours"]))
+    builder.max_stalled_segments = orm.Int(int(execution["max_stalled_segments"]))
+    builder.max_failed_segments = orm.Int(int(execution["max_failed_segments"]))
+    return builder
+
+
+def submit_restart_workchain(builder, source_node):
+    node = submit(builder)
+    node.base.extras.set_many(
+        {
+            "aiidalab_app": APP_IDENTIFIER,
+            "aiidalab_app_version": __version__,
+            "restart_source_uuid": str(source_node.uuid),
+        }
+    )
+    return node

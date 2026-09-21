@@ -1,6 +1,6 @@
 from types import SimpleNamespace
 
-from aiidalab_itensor_spectra.search import recovery_for_node, state_name
+from aiidalab_itensor_spectra.search import can_restart_node, recovery_for_node, state_name
 
 
 class Namespace(dict):
@@ -13,19 +13,21 @@ class Namespace(dict):
 
 def test_recovery_is_resolved_through_ground_state_uuid():
     ground_state = SimpleNamespace(uuid="ground-state-uuid")
+    spectral_parameters = SimpleNamespace(get_dict=lambda: {"spectral_cutoff": 1e-8})
     original = SimpleNamespace(
         process_label="SpinChainWorkChain",
         outputs=Namespace(ground_state=ground_state),
+        inputs=Namespace(spectral_parameters=spectral_parameters),
     )
     recovery = SimpleNamespace(uuid="recovery-uuid")
+    signature = ("ground-state-uuid", '{"spectral_cutoff":1e-08}')
 
-    assert recovery_for_node(
-        original, {"ground-state-uuid": recovery}
-    ) is recovery
+    assert recovery_for_node(original, {signature: recovery}) is recovery
 
     completed = SimpleNamespace(
         process_label="SpinChainWorkChain",
         outputs=Namespace(ground_state=ground_state, spectrum=object()),
+        inputs=Namespace(spectral_parameters=spectral_parameters),
     )
     assert recovery_for_node(completed, {"ground-state-uuid": recovery}) is None
 
@@ -39,3 +41,38 @@ def test_nonzero_finished_process_is_not_reported_as_success():
         process_state=SimpleNamespace(value="finished"),
     )
     assert state_name(node) == "Failed"
+
+
+def test_incomplete_parent_with_remote_state_is_restartable():
+    node = SimpleNamespace(
+        process_label="SpinChainWorkChain",
+        is_finished_ok=False,
+        outputs=Namespace(
+            ground_state=object(),
+            ground_state_metadata=object(),
+            final_remote_folder=object(),
+        ),
+        inputs=Namespace(spectral_parameters=object()),
+    )
+    assert can_restart_node(node)
+
+
+def test_completed_parent_is_not_restartable():
+    node = SimpleNamespace(
+        process_label="SpinChainWorkChain",
+        is_finished_ok=True,
+        outputs=Namespace(spectrum=object()),
+    )
+    assert not can_restart_node(node)
+
+
+def test_recovery_requires_matching_spectral_parameters():
+    ground_state = SimpleNamespace(uuid="ground-state-uuid")
+    parameters = SimpleNamespace(get_dict=lambda: {"spectral_cutoff": 1e-8})
+    node = SimpleNamespace(
+        process_label="SpinSpectraWorkChain",
+        outputs=Namespace(),
+        inputs=Namespace(ground_state=ground_state, spectral_parameters=parameters),
+    )
+    wrong_signature = ("ground-state-uuid", '{"spectral_cutoff":1e-06}')
+    assert recovery_for_node(node, {wrong_signature: object()}) is None
