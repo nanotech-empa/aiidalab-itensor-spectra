@@ -1,5 +1,6 @@
 """Compact search records for single-sector and ensemble WorkChains."""
 
+import json
 from dataclasses import dataclass
 
 from aiida import orm
@@ -7,8 +8,13 @@ from aiida_itensor_spin.contracts import MODEL_IDENTIFIER
 
 from .models import MODEL_REGISTRY
 
-PROCESS_LABELS = ("SpinChainWorkChain", "SpinSectorEnsembleWorkChain")
-RECOVERY_PROCESS_LABEL = "SpinSpectraWorkChain"
+PROCESS_LABELS = (
+    "SpinChainWorkChain",
+    "SpinSectorEnsembleWorkChain",
+    "SpinSpectraWorkChain",
+    "SpinSpectraRestartWorkChain",
+)
+RECOVERY_PROCESS_LABELS = ("SpinSpectraWorkChain", "SpinSpectraRestartWorkChain")
 
 
 @dataclass(frozen=True)
@@ -23,6 +29,7 @@ class SearchRecord:
     state: str
     progress: str
     has_results: bool
+    can_restart: bool
 
 
 def output_dict(node, label):
@@ -33,13 +40,21 @@ def output_dict(node, label):
     return value.get_dict() if isinstance(value, orm.Dict) else None
 
 
+def recovery_signature(ground_state, spectral_parameters):
+    """Identify a spectral calculation by GS data and normalized spectral inputs."""
+    serialized = json.dumps(
+        spectral_parameters.get_dict(), sort_keys=True, separators=(",", ":")
+    )
+    return str(ground_state.uuid), serialized
+
+
 def completed_recoveries_by_ground_state():
-    """Return the latest successful standalone spectral recovery per GS node."""
+    """Return the latest successful recovery per GS and spectral-input signature."""
     query = (
         orm.QueryBuilder()
         .append(
             orm.WorkChainNode,
-            filters={"attributes.process_label": RECOVERY_PROCESS_LABEL},
+            filters={"attributes.process_label": {"in": list(RECOVERY_PROCESS_LABELS)}},
             project=["*"],
         )
         .order_by({orm.WorkChainNode: {"ctime": "asc"}})
@@ -49,24 +64,37 @@ def completed_recoveries_by_ground_state():
         if not node.is_finished_ok or "spectrum" not in node.outputs:
             continue
         try:
-            ground_state = node.inputs.ground_state
-        except (AttributeError, KeyError):
+            signature = recovery_signature(
+                node.inputs.ground_state, node.inputs.spectral_parameters
+            )
+        except (AttributeError, KeyError, TypeError, ValueError):
             continue
-        recoveries[str(ground_state.uuid)] = node
+        recoveries[signature] = node
     return recoveries
 
 
 def recovery_for_node(node, recoveries=None):
     """Resolve a successful standalone continuation without changing provenance."""
-    if node.process_label != "SpinChainWorkChain" or "spectrum" in node.outputs:
+    if (
+        node.process_label not in {"SpinChainWorkChain", "SpinSpectraWorkChain"}
+        or "spectrum" in node.outputs
+    ):
         return None
     try:
-        ground_state = node.outputs.ground_state
+        ground_state = (
+            node.outputs.ground_state
+            if node.process_label == "SpinChainWorkChain"
+            else node.inputs.ground_state
+        )
     except (AttributeError, KeyError):
+        return None
+    try:
+        signature = recovery_signature(ground_state, node.inputs.spectral_parameters)
+    except (AttributeError, KeyError, TypeError, ValueError):
         return None
     if recoveries is None:
         recoveries = completed_recoveries_by_ground_state()
-    return recoveries.get(str(ground_state.uuid))
+    return recoveries.get(signature)
 
 
 def latest_progress(node, recovery=None):
@@ -132,11 +160,27 @@ def state_name(node):
     return node.process_state.value.capitalize() if node.process_state else "Created"
 
 
+def can_restart_node(node):
+    """Return whether an incomplete process exposes durable spectral state."""
+    if node.is_finished_ok and "spectrum" in node.outputs:
+        return False
+    try:
+        from .process import restart_source_nodes
+
+        restart_source_nodes(node)
+    except (AttributeError, KeyError, ValueError):
+        return False
+    return True
+
+
 def record_from_node(node, recoveries=None):
     try:
         params = node.inputs.ground_state_parameters.get_dict()
     except (AttributeError, KeyError):
-        params = {}
+        try:
+            params = node.inputs.ground_state_metadata.get_dict()
+        except (AttributeError, KeyError):
+            params = {}
     legacy_model = MODEL_IDENTIFIER if "impurity_site" in params else "unknown"
     identifier = str(params.get("model", legacy_model))
     model = MODEL_REGISTRY.get(identifier)
@@ -168,6 +212,7 @@ def record_from_node(node, recoveries=None):
         "Recovered" if recovery is not None else state_name(node),
         latest_progress(node, recovery),
         has_results,
+        can_restart_node(node) and recovery is None,
     )
 
 
@@ -183,4 +228,15 @@ def query_records(limit=100):
         .order_by({orm.WorkChainNode: {"ctime": "desc"}})
         .limit(limit)
     )
-    return [record_from_node(node, recoveries) for node in query.all(flat=True)]
+    records = []
+    for node in query.all(flat=True):
+        if node.caller is not None:
+            continue
+        if (
+            node.process_label in RECOVERY_PROCESS_LABELS
+            and node.is_finished_ok
+            and "spectrum" in node.outputs
+        ):
+            continue
+        records.append(record_from_node(node, recoveries))
+    return records

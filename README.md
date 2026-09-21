@@ -15,7 +15,7 @@ The interface provides:
   DMRG-scans all requested sector energies and then runs Chebyshev spectra only
   for global/near-degenerate ground-state sectors, with global node and
   concurrency ceilings;
-- compact search over single-sector and ensemble parents;
+- compact search over single-sector and ensemble parents, with a one-click continuation action for interrupted spectra that have preserved remote checkpoints;
 - a result viewer with the complete sector-energy table plus switches between
   the automatically selected sector spectra, plots, and task timings.
 
@@ -25,7 +25,7 @@ shortcut. The backend records every explicitly selected sector scan; sectors
 outside max(k_B*T/5, the DMRG energy precision) of the global minimum are shown
 as energy-only results instead of being silently removed.
 
-The three entry notebooks are submit.ipynb, search.ipynb, and view.ipynb.
+The four entry notebooks are submit.ipynb, search.ipynb, restart.ipynb, and view.ipynb. The restart page exposes the early-stop safety margin and total node-hour ceiling, inventories immutable remote checkpoints through a provenance-recorded CalcJob, recomputes the resource layout from measured progress, and submits an official continuation WorkChain.
 Compatible ground-state/spectral Code pairs are discovered by entry point,
 computer, and matching version suffix; neither localhost nor Daint Code UUIDs
 are hard-coded.

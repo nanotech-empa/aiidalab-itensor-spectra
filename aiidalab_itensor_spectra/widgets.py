@@ -16,7 +16,14 @@ from .models import (
     allowed_twice_sz_sectors,
     collect_parameters,
 )
-from .process import build_workchain, find_code_pairs, submit_workchain
+from .process import (
+    build_restart_workchain,
+    build_workchain,
+    find_code_pairs,
+    restart_source_nodes,
+    submit_restart_workchain,
+    submit_workchain,
+)
 from .results import (
     parse_ground_state_summary,
     parse_spectrum,
@@ -171,6 +178,9 @@ class SubmissionWidget(ipw.VBox):
         self.wallclock = ipw.BoundedFloatText(
             value=3.0, min=0.05, max=24.0, step=0.25, description="Walltime (h)"
         )
+        self.stop_early = ipw.BoundedFloatText(
+            value=0.5, min=0.01, max=12.0, step=0.25, description="Stop early (h)"
+        )
         self.partition = ipw.Text(value="local", description="Partition")
         self.max_segments = ipw.BoundedIntText(
             value=6, min=1, max=100, description="Max segments"
@@ -189,6 +199,7 @@ class SubmissionWidget(ipw.VBox):
         execution_fields = (
             self.gs_threads,
             self.wallclock,
+            self.stop_early,
             self.max_nodes,
             self.max_processes,
             self.max_threads,
@@ -224,7 +235,7 @@ class SubmissionWidget(ipw.VBox):
                 self.code_pair,
                 self.label,
                 self.description,
-                execution_row(self.gs_threads, self.wallclock),
+                execution_row(self.gs_threads, self.wallclock, self.stop_early),
                 execution_row(self.max_nodes, self.max_processes, self.max_threads),
                 execution_row(
                     self.max_total_nodes,
@@ -235,8 +246,10 @@ class SubmissionWidget(ipw.VBox):
                 execution_row(self.max_stalled, self.max_failed),
                 ipw.HTML(
                     "<div class='its-help'><b>Abbreviations:</b> GS = ground state; "
-                    "procs = spectral worker processes. Node-hours cap and segment limits "
-                    "bound automatic continuation; the WorkChain may use less.</div>"
+                    "procs = spectral worker processes. <b>Stop early</b> is the safety "
+                    "margin reserved before Slurm walltime for the slowest iteration, "
+                    "checkpoint publication and final accounting. Node-hours cap and segment "
+                    "limits bound automatic continuation; the WorkChain may use less.</div>"
                 ),
             ]
         )
@@ -400,7 +413,9 @@ class SubmissionWidget(ipw.VBox):
 
     def execution_values(self):
         wallclock = max(60, round(self.wallclock.value * 3600))
-        buffer_seconds = min(300, max(30, wallclock // 10))
+        stop_early_seconds = max(1, round(self.stop_early.value * 3600))
+        if stop_early_seconds >= wallclock:
+            raise ValueError("Stop-early margin must be smaller than walltime")
         return {
             "ground_state_threads": self.gs_threads.value,
             "max_nodes": self.max_nodes.value,
@@ -409,7 +424,7 @@ class SubmissionWidget(ipw.VBox):
             "max_processes_per_node": self.max_processes.value,
             "max_threads_per_process": self.max_threads.value,
             "wallclock_seconds": wallclock,
-            "internal_stop_seconds": max(1, wallclock - buffer_seconds),
+            "internal_stop_seconds": wallclock - stop_early_seconds,
             "partition": self.partition.value.strip() or "local",
             "max_segments": self.max_segments.value,
             "max_node_hours": self.max_node_hours.value,
@@ -509,11 +524,17 @@ class SearchWidget(ipw.VBox):
                 if record.state in {"Failed", "Excepted", "Killed"}
                 else "its-warn"
             )
-            action = (
-                f"<a href='./view.ipynb?uuid={record.uuid}' target='_blank'>Open results</a>"
-                if record.has_results
-                else "—"
-            )
+            if record.has_results:
+                action = (
+                    f"<a href='./view.ipynb?uuid={record.uuid}' target='_blank'>Open results</a>"
+                )
+            elif record.can_restart:
+                action = (
+                    f"<a href='./restart.ipynb?uuid={record.uuid}' target='_blank'>"
+                    "Continue</a>"
+                )
+            else:
+                action = "—"
             sectors = ", ".join(format_twice_sz(value) for value in record.sectors) or "—"
             rows.append(
                 f"<tr><td>{html.escape(record.label)}</td>"
@@ -535,6 +556,219 @@ class SearchWidget(ipw.VBox):
             "<th>UUID</th><th></th>"
             "</tr></thead><tbody>" + "".join(rows) + "</tbody></table>"
         )
+
+
+class RestartWidget(ipw.VBox):
+    """Continue preserved spectral checkpoints through an official WorkChain."""
+
+    def __init__(self, uuid=None):
+        load_profile()
+        self.pairs = {}
+        available = [record for record in query_records() if record.can_restart]
+        self.source = ipw.Dropdown(
+            description="Calculation",
+            options=[(f"{item.label} · {item.uuid[:8]}…", item.uuid) for item in available],
+            style={"description_width": "125px"},
+            layout=ipw.Layout(width="780px"),
+        )
+        known = {value for _label, value in self.source.options}
+        if uuid in known:
+            self.source.value = uuid
+        self.source.observe(self._source_changed, names="value")
+        self.source_info = ipw.HTML()
+        self.code_pair = ipw.Dropdown(
+            description="Execution target",
+            style={"description_width": "125px"},
+            layout=ipw.Layout(width="780px"),
+        )
+        self.label = ipw.Text(
+            description="Label",
+            style={"description_width": "125px"},
+            layout=ipw.Layout(width="780px"),
+        )
+        self.description = ipw.Textarea(
+            value=(
+                "Inventory preserved checkpoints and continue only unfinished spectral tasks."
+            ),
+            description="Description",
+            style={"description_width": "125px"},
+            layout=ipw.Layout(width="780px", height="72px"),
+        )
+        self.wallclock = ipw.BoundedFloatText(
+            value=14.0, min=0.1, max=24.0, step=0.5, description="Walltime (h)"
+        )
+        self.stop_early = ipw.BoundedFloatText(
+            value=2.0, min=0.01, max=12.0, step=0.25, description="Stop early (h)"
+        )
+        self.max_nodes = ipw.BoundedIntText(
+            value=80, min=1, max=1000, description="Max nodes"
+        )
+        self.max_processes = ipw.BoundedIntText(
+            value=12, min=1, max=288, description="Max procs/node"
+        )
+        self.max_threads = ipw.BoundedIntText(
+            value=4, min=1, max=288, description="Max threads/proc"
+        )
+        self.partition = ipw.Text(value="normal", description="Partition")
+        self.max_segments = ipw.BoundedIntText(
+            value=24, min=1, max=100, description="Max segments"
+        )
+        self.max_node_hours = ipw.BoundedFloatText(
+            value=10000.0, min=0.05, max=100000.0, description="Node-hours cap"
+        )
+        self.max_stalled = ipw.BoundedIntText(
+            value=2, min=1, max=20, description="Stall limit"
+        )
+        self.max_failed = ipw.BoundedIntText(
+            value=2, min=0, max=20, description="Failure limit"
+        )
+        fields = (
+            self.wallclock,
+            self.stop_early,
+            self.max_nodes,
+            self.max_processes,
+            self.max_threads,
+            self.partition,
+            self.max_segments,
+            self.max_node_hours,
+            self.max_stalled,
+            self.max_failed,
+        )
+        for field in fields:
+            field.style.description_width = "125px"
+            field.layout = ipw.Layout(width="32%", min_width="285px")
+        row_layout = ipw.Layout(
+            width="100%", display="flex", flex_flow="row wrap", justify_content="space-between"
+        )
+
+        def row(*children):
+            return ipw.HBox(children, layout=row_layout)
+
+        self.submit_button = ipw.Button(
+            description="Inventory and continue", icon="play", button_style="primary"
+        )
+        self.submit_button.on_click(self._submit)
+        self.status = ipw.HTML()
+        controls = ipw.VBox(
+            [
+                ipw.HTML(
+                    "<div class='its-note'>The WorkChain first inventories the immutable "
+                    "RemoteData using a one-node CalcJob. It then recomputes the resource "
+                    "plan from actual checkpoints and runs only unfinished tasks.</div>"
+                ),
+                self.code_pair,
+                self.label,
+                self.description,
+                row(self.wallclock, self.stop_early, self.max_node_hours),
+                row(self.max_nodes, self.max_processes, self.max_threads),
+                row(self.partition, self.max_segments),
+                row(self.max_stalled, self.max_failed),
+                ipw.HTML(
+                    "<div class='its-help'><b>Stop early</b> reserves time before Slurm "
+                    "walltime for a slow iteration, checkpoint publication, and final "
+                    "accounting. <b>Node-hours cap</b> is the WorkChain safety ceiling, "
+                    "not a resource request.</div>"
+                ),
+            ]
+        )
+        super().__init__(
+            [
+                hero(
+                    "Continue an interrupted spectrum",
+                    "Reuse the ground state and preserved task checkpoints with full AiiDA provenance.",
+                ),
+                self.source,
+                self.source_info,
+                controls,
+                ipw.HBox([self.submit_button, self.status]),
+            ]
+        )
+        self._source_changed()
+
+    def _source_changed(self, _=None):
+        self.pairs = {}
+        if not self.source.value:
+            self.source_info.value = (
+                "<div class='its-note'>No restartable calculation was found.</div>"
+            )
+            self.code_pair.options = []
+            self.submit_button.disabled = True
+            return
+        try:
+            node = orm.load_node(self.source.value)
+            source = restart_source_nodes(node)
+            computer_uuid = str(source["restart_folder"].computer.uuid)
+            found = [
+                pair
+                for pair in find_code_pairs()
+                if str(orm.load_code(pair.spectral_uuid).computer.uuid) == computer_uuid
+            ]
+            metadata = source["ground_state_metadata"].get_dict()
+        except Exception as exc:  # noqa: BLE001 -- notebook boundary
+            self.source_info.value = f"<div class='its-error'>{html.escape(str(exc))}</div>"
+            self.code_pair.options = []
+            self.submit_button.disabled = True
+            return
+        self.pairs = {pair.key: pair for pair in found}
+        self.code_pair.options = [(pair.display_label, pair.key) for pair in found]
+        if found:
+            self.code_pair.value = found[-1].key
+        self.submit_button.disabled = not found
+        self.label.value = f"Continuation — {node.label or node.pk}"
+        self.partition.value = "local" if source["restart_folder"].computer.label == "localhost" else "normal"
+        total = metadata.get("total_tasks", "?")
+        self.source_info.value = (
+            "<div class='its-note'>Preserved state on <b>"
+            f"{html.escape(source['restart_folder'].computer.label)}</b>; "
+            f"L={metadata.get('length', '?')}, {total} spectral tasks. "
+            "The exact completed count will be measured by the inventory CalcJob.</div>"
+        )
+        if not found:
+            self.status.value = (
+                "<span class='its-error'>No compatible Code pair exists on this computer.</span>"
+            )
+
+    def execution_values(self):
+        wallclock = max(60, round(self.wallclock.value * 3600))
+        stop_early = max(1, round(self.stop_early.value * 3600))
+        if stop_early >= wallclock:
+            raise ValueError("Stop-early margin must be smaller than walltime")
+        return {
+            "max_nodes": self.max_nodes.value,
+            "max_processes_per_node": self.max_processes.value,
+            "max_threads_per_process": self.max_threads.value,
+            "wallclock_seconds": wallclock,
+            "internal_stop_seconds": wallclock - stop_early,
+            "partition": self.partition.value.strip() or "normal",
+            "max_segments": self.max_segments.value,
+            "max_node_hours": self.max_node_hours.value,
+            "max_stalled_segments": self.max_stalled.value,
+            "max_failed_segments": self.max_failed.value,
+        }
+
+    def _submit(self, _):
+        self.submit_button.disabled = True
+        self.status.value = "<span class='its-warn'>Validating…</span>"
+        try:
+            source_node = orm.load_node(self.source.value)
+            builder = build_restart_workchain(
+                source_node=source_node,
+                code_pair=self.pairs[self.code_pair.value],
+                label=self.label.value,
+                description=self.description.value,
+                execution=self.execution_values(),
+            )
+            node = submit_restart_workchain(builder, source_node)
+        except Exception as exc:  # noqa: BLE001 -- notebook boundary
+            self.status.value = f"<span class='its-error'>{html.escape(str(exc))}</span>"
+        else:
+            self.status.value = (
+                f"<span class='its-ok'>Submitted continuation {str(node.uuid)[:8]}…. "
+                "The one-node inventory runs first; its report records the fresh resource "
+                "decision. <a href='./search.ipynb' target='_blank'>Open search</a></span>"
+            )
+        finally:
+            self.submit_button.disabled = not bool(self.pairs)
 
 
 class ResultsViewer(ipw.VBox):
@@ -701,15 +935,30 @@ class ResultsViewer(ipw.VBox):
         else:
             self.output_nodes = {}
             if "ground_state_summary" in node.outputs:
-                self.output_nodes["ground_state_summary"] = (
-                    node.outputs.ground_state_summary
-                )
+                self.output_nodes["ground_state_summary"] = node.outputs.ground_state_summary
+            else:
+                try:
+                    ground_state = node.inputs.ground_state
+                    self.output_nodes["ground_state_summary"] = (
+                        ground_state.creator.outputs.ground_state_summary
+                    )
+                except (AttributeError, KeyError):
+                    pass
             for label in ("spectrum", "task_timings", "collection_report"):
                 if label in result_node.outputs:
                     self.output_nodes[label] = result_node.outputs[label]
-            metadata = node.outputs.ground_state_metadata.get_dict()
+            try:
+                metadata = node.outputs.ground_state_metadata.get_dict()
+            except (AttributeError, KeyError):
+                metadata = node.inputs.ground_state_metadata.get_dict()
             status = result_node.outputs.final_status.get_dict()
 
+        if "ground_state_summary" not in self.output_nodes:
+            self.summary.value = (
+                "<div class='its-error'>The spectrum is complete, but its ground-state "
+                "summary cannot be resolved from provenance.</div>"
+            )
+            return
         gs = parse_ground_state_summary(
             read_singlefile_data(self.output_nodes["ground_state_summary"])
         )
