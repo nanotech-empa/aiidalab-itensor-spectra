@@ -73,6 +73,23 @@ def completed_recoveries_by_ground_state():
     return recoveries
 
 
+def active_restarts_by_source():
+    """Return live restart WorkChains keyed by the original source UUID."""
+    query = orm.QueryBuilder().append(
+        orm.WorkChainNode,
+        filters={"attributes.process_label": "SpinSpectraRestartWorkChain"},
+        project=["*"],
+    )
+    active = {}
+    for node in query.all(flat=True):
+        if node.is_terminated:
+            continue
+        source_uuid = node.base.extras.get("restart_source_uuid", None)
+        if source_uuid:
+            active[str(source_uuid)] = node
+    return active
+
+
 def recovery_for_node(node, recoveries=None):
     """Resolve a successful standalone continuation without changing provenance."""
     if (
@@ -131,7 +148,11 @@ def latest_progress(node, recovery=None):
     target = recovery or node
     candidates = []
     for item in [target, *target.called_descendants]:
-        status = output_dict(item, "final_status") or output_dict(item, "segment_status")
+        status = (
+            output_dict(item, "final_status")
+            or output_dict(item, "segment_status")
+            or output_dict(item, "inventory_status")
+        )
         if status:
             candidates.append(
                 (
@@ -173,7 +194,7 @@ def can_restart_node(node):
     return True
 
 
-def record_from_node(node, recoveries=None):
+def record_from_node(node, recoveries=None, active_restarts=None):
     try:
         params = node.inputs.ground_state_parameters.get_dict()
     except (AttributeError, KeyError):
@@ -185,6 +206,7 @@ def record_from_node(node, recoveries=None):
     identifier = str(params.get("model", legacy_model))
     model = MODEL_REGISTRY.get(identifier)
     recovery = recovery_for_node(node, recoveries)
+    active = (active_restarts or {}).get(str(node.uuid))
     if node.process_label == "SpinSectorEnsembleWorkChain":
         sectors = tuple(node.inputs.requested_sectors.get_list())
         has_results = (
@@ -209,15 +231,22 @@ def record_from_node(node, recoveries=None):
         length,
         params.get("impurity_site"),
         sectors,
-        "Recovered" if recovery is not None else state_name(node),
-        latest_progress(node, recovery),
+        (
+            "Recovered"
+            if recovery is not None
+            else "Continuing"
+            if active is not None
+            else state_name(node)
+        ),
+        latest_progress(active or node, recovery),
         has_results,
-        can_restart_node(node) and recovery is None,
+        can_restart_node(node) and recovery is None and active is None,
     )
 
 
 def query_records(limit=100):
     recoveries = completed_recoveries_by_ground_state()
+    active_restarts = active_restarts_by_source()
     query = (
         orm.QueryBuilder()
         .append(
@@ -238,5 +267,5 @@ def query_records(limit=100):
             and "spectrum" in node.outputs
         ):
             continue
-        records.append(record_from_node(node, recoveries))
+        records.append(record_from_node(node, recoveries, active_restarts))
     return records

@@ -482,6 +482,7 @@ class SearchWidget(ipw.VBox):
             options=[
                 "All",
                 "Running",
+                "Continuing",
                 "Finished",
                 "Recovered",
                 "Failed",
