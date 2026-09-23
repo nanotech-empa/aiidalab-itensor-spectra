@@ -529,6 +529,11 @@ class SearchWidget(ipw.VBox):
                 action = (
                     f"<a href='./view.ipynb?uuid={record.uuid}' target='_blank'>Open results</a>"
                 )
+            elif record.control_pk is not None:
+                action = (
+                    f"<code>verdi process report {record.control_pk}</code><br>"
+                    f"<code>verdi process play {record.control_pk}</code>"
+                )
             elif record.can_restart:
                 action = (
                     f"<a href='./restart.ipynb?uuid={record.uuid}' target='_blank'>"
@@ -668,7 +673,11 @@ class RestartWidget(ipw.VBox):
                     "<div class='its-help'><b>Stop early</b> reserves time before Slurm "
                     "walltime for a slow iteration, checkpoint publication, and final "
                     "accounting. <b>Node-hours cap</b> is the WorkChain safety ceiling, "
-                    "not a resource request.</div>"
+                    "not a resource request. If a spectral segment runs out of memory, "
+                    "the WorkChain records a lower processes-per-node plan and pauses before "
+                    "submitting it. Inspect the paused child with <code>verdi process report "
+                    "PK</code>, approve it with <code>verdi process play PK</code>, or abort it "
+                    "with <code>verdi process kill PK</code>.</div>"
                 ),
             ]
         )

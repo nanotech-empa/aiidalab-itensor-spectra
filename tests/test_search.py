@@ -2,7 +2,12 @@ import inspect
 from types import SimpleNamespace
 
 from aiidalab_itensor_spectra import search
-from aiidalab_itensor_spectra.search import can_restart_node, recovery_for_node, state_name
+from aiidalab_itensor_spectra.search import (
+    can_restart_node,
+    paused_process,
+    recovery_for_node,
+    state_name,
+)
 
 
 class Namespace(dict):
@@ -84,3 +89,16 @@ def test_active_restart_suppresses_duplicate_continue_action():
     source = inspect.getsource(search.record_from_node)
     assert '"Continuing"' in source
     assert 'active is None' in source
+
+
+def test_nested_adaptive_pause_is_visible_on_active_restart():
+    running = SimpleNamespace(
+        base=SimpleNamespace(attributes={}),
+        called_descendants=[
+            SimpleNamespace(base=SimpleNamespace(attributes={})),
+            SimpleNamespace(base=SimpleNamespace(attributes={"paused": True}), pk=42),
+        ],
+    )
+
+    assert paused_process(running).pk == 42
+    assert paused_process(SimpleNamespace(base=SimpleNamespace(attributes={}), called_descendants=[])) is None
