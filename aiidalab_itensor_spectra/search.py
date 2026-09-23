@@ -30,6 +30,7 @@ class SearchRecord:
     progress: str
     has_results: bool
     can_restart: bool
+    control_pk: int | None
 
 
 def output_dict(node, label):
@@ -181,6 +182,15 @@ def state_name(node):
     return node.process_state.value.capitalize() if node.process_state else "Created"
 
 
+def paused_process(node):
+    """Return the paused process governing a live calculation, if any."""
+    candidates = [node, *node.called_descendants]
+    for candidate in reversed(candidates):
+        if bool(candidate.base.attributes.get("paused", False)):
+            return candidate
+    return None
+
+
 def can_restart_node(node):
     """Return whether an incomplete process exposes durable spectral state."""
     if node.is_finished_ok and "spectrum" in node.outputs:
@@ -207,6 +217,7 @@ def record_from_node(node, recoveries=None, active_restarts=None):
     model = MODEL_REGISTRY.get(identifier)
     recovery = recovery_for_node(node, recoveries)
     active = (active_restarts or {}).get(str(node.uuid))
+    paused = paused_process(active) if active is not None else None
     if node.process_label == "SpinSectorEnsembleWorkChain":
         sectors = tuple(node.inputs.requested_sectors.get_list())
         has_results = (
@@ -234,6 +245,8 @@ def record_from_node(node, recoveries=None, active_restarts=None):
         (
             "Recovered"
             if recovery is not None
+            else "Paused"
+            if paused is not None
             else "Continuing"
             if active is not None
             else state_name(node)
@@ -241,6 +254,7 @@ def record_from_node(node, recoveries=None, active_restarts=None):
         latest_progress(active or node, recovery),
         has_results,
         can_restart_node(node) and recovery is None and active is None,
+        paused.pk if paused is not None else None,
     )
 
 
