@@ -18,6 +18,14 @@ def test_registered_model_and_defaults():
     assert {"J_meV", "JL_meV", "JR_meV"} <= set(result)
 
 
+def test_spectral_bond_cap_is_exposed_for_both_models():
+    for model in MODEL_REGISTRY.values():
+        parameter = next(p for p in model.advanced if p.key == "max_bond_dimension")
+        assert parameter.default == 0
+        assert parameter.minimum == 0
+        assert "does not cap DMRG" in parameter.help
+
+
 def test_mixed_spin_chain_and_sector_choices():
     model = MODEL_REGISTRY[MIXED_MODEL_IDENTIFIER]
     values = {item.key: item.default for item in model.basic + model.advanced}

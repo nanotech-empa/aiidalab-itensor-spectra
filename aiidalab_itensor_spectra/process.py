@@ -97,6 +97,10 @@ def build_workchain(
         raise ValueError("Select sectors through the sector selector, not target_twice_sz")
 
     normalized_parameters = normalize_ground_state_parameters(raw_parameters)
+    if parameters.get("max_bond_dimension", 0):
+        spectral_code = orm.load_code(code_pair.spectral_uuid)
+        if not spectral_code.base.extras.get("supports_spectral_bond_cap", False):
+            raise ValueError("Choose a bond-cap-enabled execution target; the selected engine cannot enforce this limit")
     if is_ensemble:
         normalized_parameters.pop("target_twice_sz", None)
 
@@ -123,6 +127,7 @@ def build_workchain(
             "checkpoint_every": int(execution["checkpoint_every"]),
             "heartbeat_every": 1,
             "spectral_cutoff": normalized_parameters["spectral_cutoff"],
+            "max_bond_dimension": parameters.get("max_bond_dimension", 0),
         }
     )
     spectral_resources = normalize_resource_limits(
@@ -209,6 +214,14 @@ def build_restart_workchain(*, source_node, code_pair, label, description, execu
     code = orm.load_code(code_pair.spectral_uuid)
     if source["restart_folder"].computer.uuid != code.computer.uuid:
         raise ValueError("Selected execution target differs from the restart RemoteData computer")
+    original_parameters = source["spectral_parameters"].get_dict()
+    requested_cap = execution.get("max_bond_dimension", original_parameters.get("max_bond_dimension", 0))
+    if requested_cap and not code.base.extras.get("supports_spectral_bond_cap", False):
+        raise ValueError("Choose a bond-cap-enabled engine for this continuation")
+    spectral_parameters = source["spectral_parameters"]
+    if requested_cap != original_parameters.get("max_bond_dimension", 0):
+        original_parameters["max_bond_dimension"] = requested_cap
+        spectral_parameters = orm.Dict(dict=normalize_parameters(original_parameters))
 
     wallclock = int(execution["wallclock_seconds"])
     resource_limits = normalize_resource_limits(
@@ -227,7 +240,7 @@ def build_restart_workchain(*, source_node, code_pair, label, description, execu
     builder.code = code
     builder.ground_state = source["ground_state"]
     builder.ground_state_metadata = source["ground_state_metadata"]
-    builder.spectral_parameters = source["spectral_parameters"]
+    builder.spectral_parameters = spectral_parameters
     builder.resource_limits = orm.Dict(dict=resource_limits)
     builder.restart_folder = source["restart_folder"]
     builder.max_segments = orm.Int(int(execution["max_segments"]))
