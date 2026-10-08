@@ -79,11 +79,23 @@ SPECTRAL_BASIC = (
         "spectral_cutoff",
         "Chebyshev cutoff",
         minimum=1e-14,
-        help="Expansion convergence threshold; 1e-6 is the validated fast setting.",
+        help="MPS truncation cutoff during the Chebyshev recurrence; 1e-6 is the fast "
+        "setting tested with L23, not a bound on the error of the final spectrum.",
     ),
 )
 
 COMMON_ADVANCED = (
+    p(
+        "max_bond_dimension",
+        "Max spectral bond dim.",
+        default=0,
+        kind="int",
+        minimum=0,
+        maximum=1000000,
+        help="Hard cap on spectral MPS bond dimension; 0 means unlimited. The requested "
+        "cutoff remains active, but the cap may force larger discarded weights, which "
+        "are reported per task. This does not cap DMRG or guarantee a RAM limit.",
+    ),
     p(
         "temperature_K",
         "Temperature",
@@ -136,7 +148,8 @@ COMMON_ADVANCED = (
         "try_doubleN",
         "Try doubled expansion",
         kind="bool",
-        help="Retry with twice as many Chebyshev vectors if needed.",
+        help="Use the doubled-moment identity when the two operators are adjoints. "
+        "It obtains 2N-1 moments from N vectors, but can amplify truncation errors.",
     ),
     p(
         "seed",

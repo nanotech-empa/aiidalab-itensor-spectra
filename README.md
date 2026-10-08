@@ -30,5 +30,11 @@ Compatible ground-state/spectral Code pairs are discovered by entry point,
 computer, and matching version suffix; neither localhost nor Daint Code UUIDs
 are hard-coded.
 
+The viewer summarizes the stored model inputs, including every site spin S and
+nearest-neighbour exchange J, and exposes exact input values in an expandable
+section. Task diagnostics combine timings with peak measured MPS bond dimensions,
+requested caps and truncation warnings. Legacy runs without bond telemetry are
+explicitly marked "not recorded"; a configured cap is never shown as a measurement.
+
 The spin-chain code is adapted from work by Gonçalo Catarina
 ([@GCatarina](https://github.com/GCatarina)).

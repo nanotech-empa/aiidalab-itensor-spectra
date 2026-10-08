@@ -31,6 +31,7 @@ from .results import (
     read_singlefile_data,
 )
 from .search import query_records, recovery_for_node
+from .viewer_details import input_summary_html, task_details_html
 
 STYLE = """
 <style>
@@ -628,6 +629,9 @@ class RestartWidget(ipw.VBox):
         self.max_failed = ipw.BoundedIntText(
             value=2, min=0, max=20, description="Failure limit"
         )
+        self.max_bond_dimension = ipw.BoundedIntText(
+            value=0, min=0, max=1000000, description="Max bond dim."
+        )
         fields = (
             self.wallclock,
             self.stop_early,
@@ -639,6 +643,7 @@ class RestartWidget(ipw.VBox):
             self.max_node_hours,
             self.max_stalled,
             self.max_failed,
+            self.max_bond_dimension,
         )
         for field in fields:
             field.style.description_width = "125px"
@@ -667,7 +672,7 @@ class RestartWidget(ipw.VBox):
                 self.description,
                 row(self.wallclock, self.stop_early, self.max_node_hours),
                 row(self.max_nodes, self.max_processes, self.max_threads),
-                row(self.partition, self.max_segments),
+                row(self.partition, self.max_segments, self.max_bond_dimension),
                 row(self.max_stalled, self.max_failed),
                 ipw.HTML(
                     "<div class='its-help'><b>Stop early</b> reserves time before Slurm "
@@ -678,6 +683,13 @@ class RestartWidget(ipw.VBox):
                     "submitting it. Inspect the paused child with <code>verdi process report "
                     "PK</code>, approve it with <code>verdi process play PK</code>, or abort it "
                     "with <code>verdi process kill PK</code>.</div>"
+                ),
+                ipw.HTML(
+                    "<div class='its-help'><b>Max bond dim.</b>: spectral MPS cap; 0 means "
+                    "unlimited. Choose a bond-cap-enabled target for a positive limit. "
+                    "A new limit applies to unfinished recurrence work only; earlier moments "
+                    "and completed tasks retain their recorded policy. Discarded weights "
+                    "and cutoff violations are reported, not hidden.</div>"
                 ),
             ]
         )
@@ -714,6 +726,7 @@ class RestartWidget(ipw.VBox):
                 if str(orm.load_code(pair.spectral_uuid).computer.uuid) == computer_uuid
             ]
             metadata = source["ground_state_metadata"].get_dict()
+            self.max_bond_dimension.value = source["spectral_parameters"].get_dict().get("max_bond_dimension", 0)
         except Exception as exc:  # noqa: BLE001 -- notebook boundary
             self.source_info.value = f"<div class='its-error'>{html.escape(str(exc))}</div>"
             self.code_pair.options = []
@@ -750,6 +763,7 @@ class RestartWidget(ipw.VBox):
             "wallclock_seconds": wallclock,
             "internal_stop_seconds": wallclock - stop_early,
             "partition": self.partition.value.strip() or "normal",
+            "max_bond_dimension": self.max_bond_dimension.value,
             "max_segments": self.max_segments.value,
             "max_node_hours": self.max_node_hours.value,
             "max_stalled_segments": self.max_stalled.value,
@@ -786,8 +800,9 @@ class ResultsViewer(ipw.VBox):
 
     def __init__(self, uuid=None):
         load_profile()
-        self.node, self.result_node, self.spectra, self.timings = None, None, {}, []
-        self.output_nodes = {}
+        self.node_uuid, self.result_node_uuid = None, None
+        self.spectra, self.timings = {}, []
+        self.output_uuids = {}
         self.ensemble_summary = None
         self.recovery_note = ""
         self._loading = False
@@ -805,6 +820,7 @@ class ResultsViewer(ipw.VBox):
         )
         self.load_button.on_click(self.load)
         self.summary = ipw.HTML()
+        self.input_summary = ipw.HTML()
         self.sector = ipw.Dropdown(description="Sz sector")
         self.sector.observe(self._sector_changed, names="value")
         self.state = ipw.Dropdown(description="GS state")
@@ -812,13 +828,14 @@ class ResultsViewer(ipw.VBox):
             options=[
                 ("Heatmap", "heatmap"),
                 ("Selected sites", "lines"),
-                ("Task timings", "timings"),
+                ("Task diagnostics", "timings"),
             ]
         )
         self.sites = ipw.SelectMultiple(description="Sites", rows=5)
         for widget in (self.state, self.kind, self.sites):
             widget.observe(self.plot, names="value")
         self.plot_output = ipw.Output()
+        self.task_details = ipw.HTML(layout=ipw.Layout(display="none"))
         self.download_button = ipw.Button(description="Prepare downloads", icon="download")
         self.download_button.on_click(self.downloads)
         self.download_output = ipw.Output()
@@ -829,12 +846,14 @@ class ResultsViewer(ipw.VBox):
             [
                 hero(
                     "ITensor spin-spectrum results",
-                    "Ground-state energies, sector-resolved spectra, and task timings.",
+                    "Ground-state energies, spectra, inputs, and per-task timing/bond diagnostics.",
                 ),
                 ipw.HBox([self.calculation, self.load_button]),
                 self.summary,
+                self.input_summary,
                 ipw.HBox([self.sector, self.state, self.kind, self.sites]),
                 self.plot_output,
+                self.task_details,
                 ipw.HBox([self.download_button, self.download_output]),
                 self.diagnostics_box,
             ]
@@ -849,8 +868,10 @@ class ResultsViewer(ipw.VBox):
         node = orm.load_node(self.calculation.value)
         recovery = recovery_for_node(node)
         result_node = recovery or node
-        self.node = node
-        self.result_node = result_node
+        # Only serialized identifiers survive a widget callback. Reload ORM
+        # nodes at the point of use, including downloads and sector changes.
+        self.node_uuid = str(node.uuid)
+        self.result_node_uuid = str(result_node.uuid)
         is_ensemble = node.process_label == "SpinSectorEnsembleWorkChain"
         result_label = "sector_spectra" if is_ensemble else "spectrum"
         if not result_node.is_finished_ok or result_label not in result_node.outputs:
@@ -915,19 +936,19 @@ class ResultsViewer(ipw.VBox):
         self._load_selected_sector()
 
     def _sector_changed(self, _):
-        if not self._loading and self.node is not None:
+        if not self._loading and self.node_uuid is not None:
             self._load_selected_sector()
 
     def _load_selected_sector(self):
-        if self.node is None or self.sector.value is None:
+        if self.node_uuid is None or self.sector.value is None:
             return
-        node = self.node
-        result_node = self.result_node or node
+        node = orm.load_node(self.node_uuid)
+        result_node = orm.load_node(self.result_node_uuid or self.node_uuid)
         is_ensemble = node.process_label == "SpinSectorEnsembleWorkChain"
         if is_ensemble:
             key = self.sector.value
             metadata_node = node.outputs.sector_metadata[key]
-            self.output_nodes = {
+            output_nodes = {
                 "ground_state_summary": node.outputs.sector_ground_state_summaries[key],
                 "spectrum": node.outputs.sector_spectra[key],
                 "task_timings": node.outputs.sector_task_timings[key],
@@ -936,44 +957,64 @@ class ResultsViewer(ipw.VBox):
                 "sector_collection_reports" in node.outputs
                 and key in node.outputs.sector_collection_reports
             ):
-                self.output_nodes["collection_report"] = node.outputs.sector_collection_reports[key]
+                output_nodes["collection_report"] = node.outputs.sector_collection_reports[key]
             metadata = metadata_node.get_dict()
             status = {
                 "completed_tasks": metadata["total_tasks"],
                 "total_tasks": metadata["total_tasks"],
             }
         else:
-            self.output_nodes = {}
+            output_nodes = {}
             if "ground_state_summary" in node.outputs:
-                self.output_nodes["ground_state_summary"] = node.outputs.ground_state_summary
+                output_nodes["ground_state_summary"] = node.outputs.ground_state_summary
             else:
                 try:
                     ground_state = node.inputs.ground_state
-                    self.output_nodes["ground_state_summary"] = (
+                    output_nodes["ground_state_summary"] = (
                         ground_state.creator.outputs.ground_state_summary
                     )
                 except (AttributeError, KeyError):
                     pass
             for label in ("spectrum", "task_timings", "collection_report"):
                 if label in result_node.outputs:
-                    self.output_nodes[label] = result_node.outputs[label]
+                    output_nodes[label] = result_node.outputs[label]
             try:
                 metadata = node.outputs.ground_state_metadata.get_dict()
             except (AttributeError, KeyError):
                 metadata = node.inputs.ground_state_metadata.get_dict()
             status = result_node.outputs.final_status.get_dict()
 
-        if "ground_state_summary" not in self.output_nodes:
+        self.output_uuids = {label: str(value.uuid) for label, value in output_nodes.items()}
+        if "ground_state_summary" not in output_nodes:
             self.summary.value = (
                 "<div class='its-error'>The spectrum is complete, but its ground-state "
                 "summary cannot be resolved from provenance.</div>"
             )
             return
         gs = parse_ground_state_summary(
-            read_singlefile_data(self.output_nodes["ground_state_summary"])
+            read_singlefile_data(output_nodes["ground_state_summary"])
         )
-        self.spectra = parse_spectrum(read_singlefile_data(self.output_nodes["spectrum"]))
-        self.timings = parse_task_timings(read_singlefile_data(self.output_nodes["task_timings"]))
+        self.spectra = parse_spectrum(read_singlefile_data(output_nodes["spectrum"]))
+        collection_report = (
+            read_singlefile_data(output_nodes["collection_report"])
+            if "collection_report" in output_nodes else ""
+        )
+        self.timings = parse_task_timings(
+            read_singlefile_data(output_nodes["task_timings"]), collection_report
+        )
+        physics = {}
+        try:
+            physics = node.inputs.ground_state_parameters.get_dict()
+        except (AttributeError, KeyError):
+            try:
+                physics = node.inputs.ground_state.creator.inputs.parameters.get_dict()
+            except (AttributeError, KeyError):
+                pass
+        try:
+            spectral_parameters = result_node.inputs.spectral_parameters.get_dict()
+        except (AttributeError, KeyError):
+            spectral_parameters = {}
+        self.input_summary.value = input_summary_html(physics, metadata, spectral_parameters)
         gs_energy = (gs.symmetrized_energies_meV or gs.energies_meV)[0]
         rows = []
         for index, energy in enumerate(gs.energies_meV):
@@ -1034,6 +1075,14 @@ class ResultsViewer(ipw.VBox):
         self.summary.value = (
             self.recovery_note
             + scan_overview
+            + (
+                "<div class='its-note'>Spectral bond cap reached in "
+                f"{sum(row.get('cap_reached_bonds', 0) > 0 for row in self.timings)} task(s). "
+                f"Maximum measured discarded weight: {max((row.get('max_discarded_weight', 0.0) for row in self.timings), default=0.0):.3g}. "
+                "Inspect the collection report for task/bond/iteration details; this is "
+                "not an error bound on the final spectrum.</div>"
+                if any(row.get("cap_reached_bonds", 0) > 0 for row in self.timings) else ""
+            )
             + "<div class='its-metrics'>"
             f"<div class='its-metric'><b>Chain length</b><span>{metadata['length']}</span></div>"
             + sector_metric
@@ -1045,7 +1094,9 @@ class ResultsViewer(ipw.VBox):
             "<th>S</th><th>Sz</th></tr></thead><tbody>" + "".join(rows) + "</tbody></table>"
         )
         states = sorted(self.spectra)
+        previous_state = self.state.value
         self.state.options = [(f"State {value}", value) for value in states]
+        self.state.value = previous_state if previous_state in states else states[0]
         sites = sorted(self.spectra[states[0]])
         self.sites.options = sites
         focal_site = int(metadata.get("impurity_site", sites[(len(sites) - 1) // 2]))
@@ -1056,9 +1107,15 @@ class ResultsViewer(ipw.VBox):
         if not self.spectra or self.state.value is None:
             return
         data, sites = self.spectra[self.state.value], sorted(self.spectra[self.state.value])
+        self.task_details.layout.display = "" if self.kind.value == "timings" else "none"
         with self.plot_output:
             clear_output(wait=True)
-            fig, axis = plt.subplots(figsize=(9.0, 4.8), constrained_layout=True)
+            if self.kind.value == "timings":
+                fig, (axis, bond_axis) = plt.subplots(
+                    2, 1, figsize=(9.0, 7.2), sharex=True, constrained_layout=True
+                )
+            else:
+                fig, axis = plt.subplots(figsize=(9.0, 4.8), constrained_layout=True)
             if self.kind.value == "heatmap":
                 omega = data[sites[0]][0]
                 matrix = np.column_stack([data[site][1] for site in sites])
@@ -1088,8 +1145,9 @@ class ResultsViewer(ipw.VBox):
                 axis.legend()
             else:
                 colors = {"zz": "#2a6fbb", "pm": "#e07a32", "mp": "#2a9d65"}
+                selected_rows = [row for row in self.timings if row["state"] == self.state.value]
                 for channel in ("zz", "pm", "mp"):
-                    rows = [row for row in self.timings if row["channel"] == channel]
+                    rows = [row for row in selected_rows if row["channel"] == channel]
                     axis.scatter(
                         [row["site"] for row in rows],
                         [row["seconds"] for row in rows],
@@ -1098,13 +1156,33 @@ class ResultsViewer(ipw.VBox):
                         color=colors[channel],
                         label=channel,
                     )
+                    measured = [row for row in rows if row.get("max_observed_bond_dimension") is not None]
+                    if measured:
+                        bond_axis.scatter(
+                            [row["site"] for row in measured],
+                            [row["max_observed_bond_dimension"] for row in measured],
+                            s=28, alpha=0.8, color=colors[channel], label=channel,
+                        )
                 axis.set(
-                    xlabel="Site",
                     ylabel="Task time (s)",
-                    title="Spectral task timings",
+                    title=f"Spectral task diagnostics — initial state {self.state.value}",
                 )
                 axis.grid(alpha=0.2)
                 axis.legend(title="Channel")
+                known = any(row.get("max_observed_bond_dimension") is not None for row in selected_rows)
+                if known:
+                    caps = sorted({row["max_bond_dimension"] for row in selected_rows if row.get("max_bond_dimension", 0) > 0})
+                    for cap in caps:
+                        bond_axis.axhline(cap, color="#b26a00", ls="--", lw=1, label=f"cap {cap}")
+                    bond_axis.legend(title="Channel / requested cap")
+                else:
+                    bond_axis.text(
+                        0.5, 0.5, "Actual bond dimensions were not recorded for this run.",
+                        ha="center", va="center", transform=bond_axis.transAxes,
+                    )
+                bond_axis.set(xlabel="Site", ylabel="Peak measured bond dimension")
+                bond_axis.grid(alpha=0.2)
+                self.task_details.value = task_details_html(selected_rows)
             display(fig)
             plt.close(fig)
 
@@ -1124,13 +1202,14 @@ class ResultsViewer(ipw.VBox):
         self.diagnostics_box.selected_index = 0
 
     def downloads(self, _):
-        if self.node is None:
+        if self.node_uuid is None:
             return
-        target = Path("/home/jovyan/exports/itensor-spin") / str(self.node.uuid)
+        target = Path("/home/jovyan/exports/itensor-spin") / self.node_uuid
         target.mkdir(parents=True, exist_ok=True)
         prefix = "" if self.sector.value == "__single__" else f"{self.sector.value}_"
         links = []
-        for source in self.output_nodes.values():
+        for source_uuid in self.output_uuids.values():
+            source = orm.load_node(source_uuid)
             destination = target / f"{prefix}{source.filename}"
             with source.open(mode="rb") as src, destination.open("wb") as dst:
                 dst.write(src.read())
