@@ -76,12 +76,62 @@ Other loadable examples cover XXZ and single-ion anisotropy with a transverse fi
 Use spin 1 or higher to explore an independent biquadratic interaction.
 
 The restricted parser never executes Python. It accepts only documented operator
-arithmetic, checks Hermiticity, and uses full-space diagonalization without assuming
-conservation of Sz. The complete-model export/import preserves the graph,
+arithmetic and checks Hermiticity. ED uses full-space diagonalization without
+assuming conservation of Sz. The complete-model export/import preserves the graph,
 expression and named coefficients together; the canvas export contains the drawing
-only. Custom expressions remain confined to this local preview and have no
-tensor-network submission adapter. Physics review with Gonçalo is still required
-before production use.
+only. Custom expressions remain confined to this local preview. Physics review
+with Gonçalo is still required before production use.
+
+Choose **Exact diagonalization (ED)** or **DMRG — ground state** from the solver
+selector. If ED exceeds 256 basis states, the preview explains the size limit,
+disables the ED solve button, and suggests DMRG. It never silently switches solvers.
+
+The general DMRG option compiles the same operator AST into products of single-site
+operators, then an ITensor MPO. It never allocates the full Hilbert matrix. A
+linearly independent Hermitian local basis allows checking Hermiticity without
+assuming Sz or total-spin conservation. Same-site multiplication order is
+preserved. The compiler bounds expansion at 20,000 terms and single-site dimension
+33. DMRG currently returns one ground-state candidate, drawn-pair correlations,
+local magnetizations and entanglement; excitation spectra are deferred. Degenerate
+states are not automatically averaged as in ED.
+
+Starting controls are 12 sweeps, bond caps 16/32/64/128/256 (then 256), cutoff
+1e-10, energy-change tolerance 1e-8 meV, energy-residual tolerance 1e-5 meV, initial
+bond 4 and Krylov dimension 5. Noise is 1e-6/1e-7/1e-8 then zero. These values are
+editable starting points, not guarantees of accuracy. The guide explains how to
+increase resources and repeat with another seed. The result includes sweep
+energies, energy changes, maximum discarded weights and bond dimensions, final
+variance/residual, cap-saturation and convergence flags, entropy, library versions,
+and a downloadable report. Candidate MPS checkpoints and logs are retained outside
+the repositories. A small residual identifies an eigenstate, not necessarily the
+ground state; convergence needs comparison of energies and observables.
+
+**Suggest better order** uses the compiled Hamiltonian's interaction supports,
+including explicitly entered couplings absent from the drawing. Multi-start
+BFS/DFS and bounded local swaps minimize weighted interaction span; weights use
+coefficients times normalized local Frobenius norms. Before/after span and cut
+metrics are shown. Choose **Apply proposed order** to use it. This is a heuristic,
+not an entanglement optimizer or a runtime guarantee. Original site labels and the
+drawing stay unchanged; observables map back to the original labels. Complete-model
+export/import includes solver choice, order and DMRG controls.
+
+This local preview allows one DMRG process at a time, one Julia/BLAS thread, at most
+128 sites, bond cap 512, 40 sweeps and 30 minutes. The Stop button terminates only
+its own subprocess. A conservative tensor-storage preflight must fit 1024 MiB
+(eight MPS copies, four MPO storage bounds and two bounds on left/right environment
+storage). This is not a peak-RSS guarantee; Julia/runtime overhead is additional.
+Julia caches and run artifacts use
+`~/.cache/itensor-spin-graph-preview/`; the existing package depot is only a fallback
+and no packages are installed. Julia is found through `ITENSOR_SPIN_JULIA`, PATH,
+or the existing `~/opt/julia-*/bin/julia` installation. No production Code, daemon,
+or scheduler is involved. A general-Hamiltonian production submission adapter
+remains separate work.
+
+Real Julia checks are reproducible with `python validation/check_general_dmrg.py --output
+/path/outside/the/production/tree` and the development backend/app on PYTHONPATH.
+They compare energies and unique-ground-state correlations with ED, verify label
+mapping under reordering, and include analytic 12-site spin-1 AKLT and 40-site
+transverse-field cases beyond the ED preview size limit.
 
 CDXML import accepts one explicit node/bond fragment. Standard external CDXML DTD
 headers are stripped without retrieval; entities/internal DTDs are rejected. Node

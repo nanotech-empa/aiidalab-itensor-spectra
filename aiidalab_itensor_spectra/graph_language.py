@@ -22,7 +22,11 @@ def validate_parameters(parameters):
             )
         if name in RESERVED:
             raise ValueError(f"'{name}' is reserved by the operator language.")
-        if type(value) not in (int, float) or not np.isfinite(value):
+        try:
+            finite = type(value) in (int, float) and np.isfinite(float(value))
+        except OverflowError:
+            finite = False
+        if not finite:
             raise ValueError(f"Parameter {name} must be a finite real number.")
         result[name] = float(value)
     if len(result) > 32:
@@ -113,7 +117,7 @@ class OperatorExpression:
 
     def _evaluate(self, node, scope, depth):
         self.steps += 1
-        if depth > 24 or self.steps > 8192:
+        if depth > 24 or self.steps > getattr(self, "max_steps", 8192):
             raise ValueError("Expression is too complex for this small-system preview.")
         if isinstance(node, ast.Constant) and type(node.value) in (int, float, complex):
             if not np.isfinite(complex(node.value)):

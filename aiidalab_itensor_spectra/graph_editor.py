@@ -1,9 +1,11 @@
 """Reusable notebook spin editor and bounded local drawing-to-results workbench."""
 
+import asyncio
 import html
 import json
 from base64 import b64encode
 from copy import deepcopy
+from math import prod
 from pathlib import Path
 
 import anywidget
@@ -154,35 +156,107 @@ class GraphWorkbench(ipw.VBox):
         self.editor.canvas.observe(self._site_clicked, names="selected_site")
         self.editor.observe(self._graph_changed, names="value")
         self.result = None
+        self._run = None
+        self._task = None
+        self._cancel_requested = False
+        self.solver = ipw.Dropdown(
+            options=[("Exact diagonalization (ED)", "ED"), ("DMRG — ground state", "DMRG")],
+            description="Solver",
+            layout=ipw.Layout(width="360px"),
+        )
+        self.solver.observe(self._solver_changed, names="value")
+        self.size_info = ipw.HTML()
+        self.stop_button = ipw.Button(description="Stop DMRG", icon="stop", disabled=True)
+        self.stop_button.on_click(self._cancel_dmrg)
+        from .graph_dmrg_ui import DMRGControls
+
+        self.dmrg_controls = DMRGControls(
+            lambda: self.editor.value,
+            lambda: self.expression.value,
+            lambda: parse_parameters(self.parameters.value),
+            self._numerics_changed,
+        )
+        self.dmrg_controls.layout.display = "none"
         super().__init__(
             [
                 ipw.HTML(
-                    "<h2>General spin graph — custom Hamiltonian</h2><p>Small-system preview: exact diagonalization at T=0, at most 256 basis states. All degenerate ground states receive equal weight. Uses only this notebook kernel.</p>"
+                    "<h2>General spin graph — custom Hamiltonian</h2><p>Isolated T=0 preview. Choose exact diagonalization for small-system levels and spectra, or DMRG for a ground-state candidate and convergence diagnostics. ED averages all degenerate ground states; DMRG returns one state.</p>"
                 ),
                 self.editor,
                 self.guide,
                 ipw.HBox(self.example_buttons, layout=ipw.Layout(flex_flow="row wrap")),
                 self.expression,
                 self.parameters,
+                self.solver,
+                self.size_info,
+                self.dmrg_controls,
                 ipw.HTML(
                     "<p>The drawing's export saves the graph only. Export the complete model below to keep H and its coefficients as well.</p>"
                 ),
                 ipw.HBox([self.save_model, self.import_model]),
                 self.download,
-                ipw.HBox([self.solve_button, self.status]),
+                ipw.HBox([self.solve_button, self.stop_button]),
+                self.status,
                 self.site,
                 self.results,
             ]
         )
+        self._solver_changed()
 
     def _load_example(self, name):
         self.expression.value, self.parameters.value = EXAMPLES[name]
 
     def _hamiltonian_changed(self, change=None):
+        if self._run is not None:
+            self._cancel_dmrg()
         self.result = None
         self.results.clear_output(wait=False)
         self.download.value = ""
         self.status.value = "Hamiltonian changed. Solve again to update the results."
+        if hasattr(self, "dmrg_controls"):
+            self.dmrg_controls.reset_for_graph()
+
+    def _numerics_changed(self, change=None):
+        if self.result is not None and self.result.get("solver") == "DMRG":
+            self.result = None
+            self.results.clear_output(wait=False)
+            self.status.value = "DMRG order or controls changed. Run again to update the results."
+        if hasattr(self, "download"):
+            self.download.value = ""
+
+    def _solver_changed(self, change=None):
+        self.result = None
+        self.results.clear_output(wait=False)
+        self.site.options = []
+        self.dmrg_controls.layout.display = "" if self.solver.value == "DMRG" else "none"
+        self.site.layout.display = "none" if self.solver.value == "DMRG" else ""
+        self.stop_button.layout.display = "" if self.solver.value == "DMRG" else "none"
+        self.solve_button.description = (
+            "Run DMRG" if self.solver.value == "DMRG" else "Solve with ED"
+        )
+        self.status.value = ""
+        self.download.value = ""
+        self._update_size()
+
+    def _update_size(self):
+        from .graph_exact import MAX_DIMENSION
+
+        too_large = False
+        try:
+            graph = normalize_spin_graph(self.editor.value)
+            dimension = prod(round(2 * s) + 1 for s in graph["site_spins"])
+            if self.solver.value == "ED" and dimension > MAX_DIMENSION:
+                too_large = True
+                self.size_info.value = f'<b style="color:#b42318">Size: {dimension:,} basis states. This size is not possible with ED in this preview (limit {MAX_DIMENSION}). Try DMRG using the solver selector.</b>'
+            elif self.solver.value == "ED":
+                self.size_info.value = (
+                    f"ED size: {dimension:,} basis states (limit {MAX_DIMENSION})."
+                )
+            else:
+                self.size_info.value = f"Full Hilbert dimension: {dimension:,}. DMRG uses an MPS and does not allocate this full matrix. Order and convergence settings affect cost and accuracy."
+        except (ValueError, TypeError):
+            self.size_info.value = "Review the missing or invalid graph values before solving."
+        self.solve_button.disabled = too_large or self._run is not None
 
     def _export_model(self, button=None):
         try:
@@ -192,11 +266,16 @@ class GraphWorkbench(ipw.VBox):
                 self.expression.value, parse_parameters(self.parameters.value)
             )
             payload = {
-                "format": "spin-graph-exact-v1",
+                "format": "spin-graph-preview-v1",
                 "graph": normalize_spin_graph(self.editor.value),
                 "hamiltonian": {
                     "expression": compiler.expression,
                     "parameters": compiler.parameters,
+                },
+                "solver": self.solver.value,
+                "dmrg": {
+                    "order": self.dmrg_controls.order_value(),
+                    "settings": self.dmrg_controls.values(),
                 },
             }
             encoded = b64encode(json.dumps(payload, indent=2).encode()).decode("ascii")
@@ -214,18 +293,36 @@ class GraphWorkbench(ipw.VBox):
             if len(content) > 2_000_000:
                 raise ValueError("Model JSON must be smaller than 2 MB.")
             payload = json.loads(content)
-            if not isinstance(payload, dict) or payload.get("format") != "spin-graph-exact-v1":
+            if not isinstance(payload, dict) or payload.get("format") not in (
+                "spin-graph-exact-v1",
+                "spin-graph-preview-v1",
+            ):
                 raise ValueError("Use a complete-model JSON exported from this preview.")
             graph = normalize_spin_graph(payload["graph"])
             spec = payload["hamiltonian"]
             parameters = validate_parameters(spec["parameters"])
             compiler = OperatorExpression(spec["expression"], parameters)
+            solver = payload.get("solver", "ED")
+            if solver not in ("ED", "DMRG"):
+                raise ValueError("Unknown solver in model JSON.")
+            dmrg = payload.get("dmrg")
+            if dmrg is not None:
+                from .graph_dmrg import validate_settings
+                from .graph_ordering import validate_order
+
+                validate_settings(dmrg["settings"])
+                validate_order(dmrg["order"], len(graph["site_spins"]))
             self.editor.value = graph
             self.expression.value = compiler.expression
             self.parameters.value = "\n".join(
                 f"{name} = {value!r}" for name, value in parameters.items()
             )
             self._hamiltonian_changed()
+            self.solver.value = solver
+            if dmrg is not None:
+                for key, value in dmrg["settings"].items():
+                    self.dmrg_controls.fields[key].value = value
+                self.dmrg_controls.order.value = ", ".join(str(i) for i in dmrg["order"])
             self.status.value = (
                 "Complete model imported. Review the drawing, H and coefficients, then solve."
             )
@@ -234,6 +331,15 @@ class GraphWorkbench(ipw.VBox):
 
     def _graph_changed(self, change):
         self.download.value = ""
+        physical = any(
+            change["old"].get(key) != change["new"].get(key)
+            for key in ("site_spins", "exchange_edges")
+        )
+        if physical:
+            if self._run is not None:
+                self._cancel_dmrg()
+            self.dmrg_controls.reset_for_graph()
+        self._update_size()
         # Geometry-only changes do not invalidate physical results.
         if self.result is not None:
             old = self.result["graph"]
@@ -252,6 +358,9 @@ class GraphWorkbench(ipw.VBox):
     def _solve(self, button=None):
         from .graph_exact import solve_graph
 
+        if self.solver.value == "DMRG":
+            self._start_dmrg()
+            return
         self.solve_button.disabled = True
         try:
             result = solve_graph(
@@ -268,10 +377,93 @@ class GraphWorkbench(ipw.VBox):
             self.results.clear_output(wait=False)
             self.status.value = f'<b style="color:#b42318">{html.escape(str(error))}</b>'
         finally:
-            self.solve_button.disabled = False
+            self._update_size()
+
+    def _set_busy(self, busy):
+        self.editor.canvas.read_only = busy
+        self.editor.upload.disabled = busy
+        self.expression.disabled = self.parameters.disabled = self.solver.disabled = busy
+        self.import_model.disabled = busy
+        for button in self.example_buttons:
+            button.disabled = busy
+        self.dmrg_controls.set_busy(busy)
+        self.solve_button.disabled = busy
+        self.stop_button.disabled = not busy
+
+    def _start_dmrg(self):
+        from .graph_compile import compile_graph
+        from .graph_dmrg import DMRGRun
+
+        if self._run is not None:
+            return
+        try:
+            loop = asyncio.get_running_loop()
+            compiled = compile_graph(
+                self.editor.value, self.expression.value, parse_parameters(self.parameters.value)
+            )
+            self._run = DMRGRun(
+                compiled, self.dmrg_controls.order_value(), self.dmrg_controls.values()
+            )
+            self._cancel_requested = False
+            self.result = None
+            self.results.clear_output(wait=False)
+            self._set_busy(True)
+            self.status.value = (
+                "Starting the isolated DMRG process. The first run includes Julia compilation."
+            )
+            self._task = loop.create_task(self._watch_dmrg(self._run))
+        except (ValueError, TypeError, RuntimeError, OSError) as error:
+            self.status.value = f'<b style="color:#b42318">{html.escape(str(error))}</b>'
+
+    async def _watch_dmrg(self, run):
+        try:
+            while run.poll() is None:
+                rows = run.progress().get("sweeps", [])
+                if rows:
+                    row = rows[-1]
+                    self.status.value = f"DMRG sweep {row['sweep']}/{run.settings['sweeps']} · E = {row['energy_meV']:.9g} meV · bond {row['max_bond_dimension']} · discarded weight {row['maximum_truncation_error']:.3g}"
+                await asyncio.sleep(0.5)
+            if self._cancel_requested:
+                self.status.value = (
+                    "This preview's DMRG process was stopped. Adjust inputs and run again."
+                )
+            else:
+                self.result = run.result()
+                self.status.value = f"DMRG energy = {self.result['energy_meV']:.10g} meV · residual {self.result['residual_meV']:.3g} meV · {'diagnostics passed' if self.result['diagnostics_passed'] else 'needs refinement'}"
+                self._plot()
+        except (ValueError, TypeError, OSError) as error:
+            self.result = None
+            self.status.value = f'<b style="color:#b42318">{html.escape(str(error))}</b>'
+        finally:
+            if run.process.poll() is None:
+                run.cancel()
+            run.close()
+            self._run = None
+            self._set_busy(False)
+            self._update_size()
+
+    def _cancel_dmrg(self, button=None):
+        if self._run is not None:
+            self._cancel_requested = True
+            self._run.cancel()
+
+    def close(self):
+        if getattr(self, "_run", None) is not None:
+            self._cancel_dmrg()
+        super().close()
 
     def _plot(self, change=None):
-        if self.result is None or self.site.value is None:
+        if self.result is None:
+            return
+        if self.result.get("solver") == "DMRG":
+            from .graph_dmrg_ui import display_dmrg_result
+
+            # Background tasks have no reliable frontend output-message parent.
+            # Explicit output state updates work for both live notebooks and nbclient.
+            self.results.outputs = ()
+            display_dmrg_result(self.result, self.results)
+            return
+        if self.site.value is None:
             return
         result = self.result
         with self.results:
