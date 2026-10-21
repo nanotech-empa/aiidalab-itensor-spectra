@@ -54,11 +54,34 @@ order and is preserved explicitly. Automatic ordering optimization is future wor
 
 **Solve small graph** uses exact diagonalization at zero temperature, up to 256
 basis states. It includes the full degenerate ground manifold with equal weights
-and all Sz sectors. Results show energy levels, local isotropic transition weights
+and the full Hilbert space. Results show energy levels, local x+y+z transition weights
 (including elastic weight), and exchange-pair correlations. Clicking a dot selects
 its site spectrum. Changing physical inputs invalidates old results; rearranging
 coordinates does not. This preview is distinct from the finite-temperature
 low-energy-manifold approximation used by the tensor-network workflow.
+
+The preview now has a custom **H =** expression field, named coefficients, and an
+expandable **Operator language guide** beside loadable examples. For example:
+
+```text
+sum_edges(J * dot(i,j) + K * dot(i,j)**2)
+```
+
+Set `K = 0.2` in the coefficient field (meV). `J` is taken from each drawn
+connection; `K` is uniform over all connections. For the alternative
+`J[dot + beta*dot²]` convention, use `J*beta` in place of `K` and define
+dimensionless `beta`. The guide covers site labels, spin components, raising and
+lowering operators, ordered products, powers, sums, constants, units, and errors.
+Other loadable examples cover XXZ and single-ion anisotropy with a transverse field.
+Use spin 1 or higher to explore an independent biquadratic interaction.
+
+The restricted parser never executes Python. It accepts only documented operator
+arithmetic, checks Hermiticity, and uses full-space diagonalization without assuming
+conservation of Sz. The complete-model export/import preserves the graph,
+expression and named coefficients together; the canvas export contains the drawing
+only. Custom expressions remain confined to this local preview and have no
+tensor-network submission adapter. Physics review with Gonçalo is still required
+before production use.
 
 CDXML import accepts one explicit node/bond fragment. Standard external CDXML DTD
 headers are stripped without retrieval; entities/internal DTDs are rejected. Node
