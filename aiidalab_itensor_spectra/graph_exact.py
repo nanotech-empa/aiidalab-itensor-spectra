@@ -8,6 +8,8 @@ from math import prod
 import numpy as np
 from aiida_itensor_spin.graphs import normalize_spin_graph
 
+from .graph_language import DEFAULT_EXPRESSION, OperatorExpression
+
 MAX_DIMENSION = 256
 
 
@@ -19,7 +21,7 @@ def spin_matrices(spin):
     return np.diag(m).astype(complex), raising, raising.conj().T
 
 
-def solve_graph(graph):
+def solve_graph(graph, expression=DEFAULT_EXPRESSION, parameters=None):
     """Average over the complete degenerate ground manifold, without choosing Sz."""
     graph = normalize_spin_graph(graph)
     spins = graph["site_spins"]
@@ -29,6 +31,7 @@ def solve_graph(graph):
         raise ValueError(
             f"Exact preview is limited to {MAX_DIMENSION} basis states; this graph needs {dimension}. Use the validated ITensor workflow for larger models."
         )
+    compiler = OperatorExpression(expression, parameters if parameters is not None else {})
     try:
         from threadpoolctl import threadpool_limits
 
@@ -45,12 +48,7 @@ def solve_graph(graph):
                     matrix = np.kron(matrix, op if site == j else np.eye(dim))
                 embedded.append(matrix)
             local.append(embedded)
-        hamiltonian = np.zeros((dimension, dimension), complex)
-        for e in graph["exchange_edges"]:
-            a, b = local[e["i"] - 1], local[e["j"] - 1]
-            hamiltonian += e["J_meV"] * (a[0] @ b[0] + (a[1] @ b[2] + a[2] @ b[1]) / 2)
-        if not np.allclose(hamiltonian, hamiltonian.conj().T, atol=1e-13):
-            raise ValueError("Hamiltonian is not Hermitian")
+        hamiltonian = compiler.matrix(graph, local)
         energies, vectors = np.linalg.eigh(hamiltonian)
         tolerance = 1e-10 * max(1.0, np.ptp(energies))
         ground = np.flatnonzero(energies - energies[0] <= tolerance)
@@ -72,6 +70,7 @@ def solve_graph(graph):
             )
         return {
             "graph": graph,
+            "hamiltonian": {"expression": compiler.expression, "parameters": compiler.parameters},
             "dimension": dimension,
             "energies_meV": energies,
             "ground_degeneracy": len(ground),
