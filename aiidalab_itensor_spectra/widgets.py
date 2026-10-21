@@ -8,7 +8,7 @@ import ipywidgets as ipw
 import matplotlib.pyplot as plt
 import numpy as np
 from aiida import load_profile, orm
-from aiida_itensor_spin.contracts import MIXED_MODEL_IDENTIFIER
+from aiida_itensor_spin.contracts import GRAPH_MODEL_IDENTIFIER, MIXED_MODEL_IDENTIFIER
 from IPython.display import FileLink, clear_output, display
 
 from .models import (
@@ -71,6 +71,9 @@ def hero(title, text):
 def parameter_widget(item):
     label = item.label + (f" ({item.unit})" if item.unit else "")
     style, layout = {"description_width": "175px"}, ipw.Layout(width="620px")
+    if item.kind == "graph":
+        from .graph_editor import SpinGraphEditor
+        return SpinGraphEditor(value=item.default)
     if item.kind == "float_list":
         value = ", ".join(f"{number:g}" for number in item.default)
         return ipw.Text(value=value, description=label, style=style, layout=layout)
@@ -281,7 +284,7 @@ class SubmissionWidget(ipw.VBox):
     def _model_changed(self, _=None):
         model = MODEL_REGISTRY[self.model.value]
         old = {key: widget.value for key, widget in self.inputs.items()}
-        basic_rows = [self.center] if self.model.value != MIXED_MODEL_IDENTIFIER else []
+        basic_rows = [self.center] if self.model.value not in {MIXED_MODEL_IDENTIFIER, GRAPH_MODEL_IDENTIFIER} else []
         advanced_rows = []
         self.inputs, self.help_widgets = {}, []
         for item in model.basic:
@@ -315,12 +318,16 @@ class SubmissionWidget(ipw.VBox):
             f'<div class="its-note"><b>{html.escape(model.label)}</b><br>'
             f"{html.escape(model.description)}</div>"
         )
-        if self.model.value == MIXED_MODEL_IDENTIFIER:
+        if self.model.value == GRAPH_MODEL_IDENTIFIER:
+            self.inputs["spin_graph"].observe(self._chain_changed, names="value")
+        elif self.model.value == MIXED_MODEL_IDENTIFIER:
             self.inputs["site_spins"].observe(self._chain_changed, names="value")
         else:
             self.inputs["length"].observe(self._length_changed, names="value")
         self._apply_center()
         self._update_sector_choices()
+        if hasattr(self, "submit_button"):
+            self.refresh_codes()
 
     def _toggle_help(self, change):
         for widget in self.help_widgets:
@@ -357,7 +364,7 @@ class SubmissionWidget(ipw.VBox):
         return f"Sz = {value}   (2Sz = {twice_sz:+d})"
 
     def _update_sector_choices(self):
-        if self.model.value != MIXED_MODEL_IDENTIFIER:
+        if self.model.value not in {MIXED_MODEL_IDENTIFIER, GRAPH_MODEL_IDENTIFIER}:
             self.sectors.options = [(self._sector_label(1) + " — fixed by model", 1)]
             self.sectors.value = (1,)
             self.sectors.disabled = True
@@ -370,7 +377,9 @@ class SubmissionWidget(ipw.VBox):
             return
 
         try:
-            allowed = allowed_twice_sz_sectors(self.inputs["site_spins"].value)
+            spins = (self.inputs["spin_graph"].value.get("site_spins", [])
+                     if self.model.value == GRAPH_MODEL_IDENTIFIER else self.inputs["site_spins"].value)
+            allowed = allowed_twice_sz_sectors(spins)
         except ValueError as exception:
             self.sectors.options = []
             self.sectors.value = ()
@@ -404,6 +413,8 @@ class SubmissionWidget(ipw.VBox):
 
     def refresh_codes(self):
         found = find_code_pairs()
+        if self.model.value == GRAPH_MODEL_IDENTIFIER:
+            found = [pair for pair in found if orm.load_code(pair.ground_state_uuid).base.extras.get("supports_spin_graph", False)]
         self.pairs = {pair.key: pair for pair in found}
         self.code_pair.options = [(pair.display_label, pair.key) for pair in found]
         if found:
@@ -442,7 +453,7 @@ class SubmissionWidget(ipw.VBox):
                 self.model.value, {key: widget.value for key, widget in self.inputs.items()}
             )
             requested_sectors = (
-                list(self.sectors.value) if self.model.value == MIXED_MODEL_IDENTIFIER else None
+                list(self.sectors.value) if self.model.value in {MIXED_MODEL_IDENTIFIER, GRAPH_MODEL_IDENTIFIER} else None
             )
             if requested_sectors == []:
                 raise ValueError("Select at least one total-Sz sector")
@@ -821,6 +832,7 @@ class ResultsViewer(ipw.VBox):
         self.load_button.on_click(self.load)
         self.summary = ipw.HTML()
         self.input_summary = ipw.HTML()
+        self.graph_view = ipw.VBox()
         self.sector = ipw.Dropdown(description="Sz sector")
         self.sector.observe(self._sector_changed, names="value")
         self.state = ipw.Dropdown(description="GS state")
@@ -851,6 +863,7 @@ class ResultsViewer(ipw.VBox):
                 ipw.HBox([self.calculation, self.load_button]),
                 self.summary,
                 self.input_summary,
+                self.graph_view,
                 ipw.HBox([self.sector, self.state, self.kind, self.sites]),
                 self.plot_output,
                 self.task_details,
@@ -1101,6 +1114,18 @@ class ResultsViewer(ipw.VBox):
         self.sites.options = sites
         focal_site = int(metadata.get("impurity_site", sites[(len(sites) - 1) // 2]))
         self.sites.value = tuple(dict.fromkeys((sites[0], focal_site, sites[-1])))
+        self.graph_view.children = ()
+        if physics.get("model") == GRAPH_MODEL_IDENTIFIER:
+            from aiida_itensor_spin.graphs import normalize_spin_graph
+
+            from .graph_editor import GraphCanvas
+            canvas = GraphCanvas(value=normalize_spin_graph(physics), read_only=True)
+            def select_graph_site(change):
+                if change["new"] in self.sites.options:
+                    self.kind.value = "lines"
+                    self.sites.value = (change["new"],)
+            canvas.observe(select_graph_site, names="selected_site")
+            self.graph_view.children = (canvas,)
         self.plot()
 
     def plot(self, _=None):

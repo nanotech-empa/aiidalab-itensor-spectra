@@ -5,7 +5,7 @@ import json
 from fractions import Fraction
 from itertools import groupby
 
-from aiida_itensor_spin.contracts import MODEL_IDENTIFIER
+from aiida_itensor_spin.contracts import GRAPH_MODEL_IDENTIFIER, MODEL_IDENTIFIER
 
 from .models import MODEL_REGISTRY
 
@@ -67,6 +67,9 @@ def input_summary_html(parameters, metadata, spectral_parameters):
     model_identifier = parameters.get("model", metadata.get("model", "unknown"))
     model = MODEL_REGISTRY.get(model_identifier)
     model_name = model.label if model else str(model_identifier)
+    if model_identifier == GRAPH_MODEL_IDENTIFIER:
+        from .graph_summary import graph_summary_html
+        return graph_summary_html(parameters, metadata, spectral_parameters)
     rows = chain_rows(parameters, metadata)
     spins = [row[1] for row in rows]
     bonds = [row[2] for row in rows[:-1]]
