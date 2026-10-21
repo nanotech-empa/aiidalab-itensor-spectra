@@ -7,6 +7,7 @@ from aiida import orm
 from aiida.engine import submit
 from aiida.plugins import WorkflowFactory
 from aiida_itensor_spin.contracts import (
+    GRAPH_MODEL_IDENTIFIER,
     MIXED_MODEL_IDENTIFIER,
     MOMENT_CONVENTION,
     build_sector_ensemble_plan,
@@ -91,12 +92,17 @@ def build_workchain(
     """Build either one fixed-model workflow or a generic sector ensemble."""
     raw_parameters = dict(parameters)
     is_ensemble = requested_sectors is not None
-    if is_ensemble and raw_parameters.get("model") != MIXED_MODEL_IDENTIFIER:
+    if is_ensemble and raw_parameters.get("model") not in {MIXED_MODEL_IDENTIFIER, GRAPH_MODEL_IDENTIFIER}:
         raise ValueError("Explicit sector ensembles require the general mixed-spin model")
     if is_ensemble and "target_twice_sz" in raw_parameters:
         raise ValueError("Select sectors through the sector selector, not target_twice_sz")
 
     normalized_parameters = normalize_ground_state_parameters(raw_parameters)
+    if normalized_parameters["model"] == GRAPH_MODEL_IDENTIFIER:
+        graph_code = orm.load_code(code_pair.ground_state_uuid)
+        if not graph_code.base.extras.get("supports_spin_graph", False):
+            raise ValueError("This model requires a separately deployed graph-capable Code; existing production Codes cannot run it")
+        del graph_code
     if parameters.get("max_bond_dimension", 0):
         spectral_code = orm.load_code(code_pair.spectral_uuid)
         if not spectral_code.base.extras.get("supports_spectral_bond_cap", False):

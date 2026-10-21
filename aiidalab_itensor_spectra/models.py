@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from aiida_itensor_spin.contracts import (
+    GRAPH_MODEL_IDENTIFIER,
     GROUND_STATE_DEFAULTS,
     MIXED_MODEL_IDENTIFIER,
     MODEL_IDENTIFIER,
@@ -232,9 +233,24 @@ MIXED_SPIN_CHAIN = Model(
     COMMON_ADVANCED,
 )
 
+SPIN_GRAPH = Model(
+    GRAPH_MODEL_IDENTIFIER,
+    "General spin graph — Heisenberg",
+    "Finite isotropic Heisenberg graph with explicit exchange connections. Drawing positions do not determine J. Positive J is antiferromagnetic.",
+    (p("spin_graph", "Spin graph", kind="graph", default={
+        "site_spins": [0.5, 0.5, 0.5, 0.5],
+        "exchange_edges": [{"i": 1, "j": 2, "J_meV": 1.0}, {"i": 2, "j": 3, "J_meV": 0.7},
+                           {"i": 2, "j": 4, "J_meV": 0.8}, {"i": 1, "j": 3, "J_meV": 0.2}],
+        "site_positions": [[140, 230], [380, 160], [620, 230], [380, 55]]},
+        help="Draw spins and connections, or import a CDXML/JSON graph. Review all S and J values."),
+     *SPECTRAL_BASIC),
+    COMMON_ADVANCED,
+)
+
 MODEL_REGISTRY = {
     SPIN1_IMPURITY.identifier: SPIN1_IMPURITY,
     MIXED_SPIN_CHAIN.identifier: MIXED_SPIN_CHAIN,
+    SPIN_GRAPH.identifier: SPIN_GRAPH,
 }
 
 
@@ -277,6 +293,11 @@ def collect_parameters(identifier: str, values: dict[str, Any]) -> dict[str, Any
         if item.kind == "float_list":
             value = parse_float_list(value, label=item.label)
         collected[item.key] = value
+    if identifier == GRAPH_MODEL_IDENTIFIER:
+        from aiida_itensor_spin.graphs import normalize_spin_graph
+        graph = normalize_spin_graph(collected.pop("spin_graph"))
+        collected.update(graph)
+        collected["length"] = len(graph["site_spins"])
     if identifier == MIXED_MODEL_IDENTIFIER:
         site_spins = collected["site_spins"]
         couplings = collected["couplings_meV"]

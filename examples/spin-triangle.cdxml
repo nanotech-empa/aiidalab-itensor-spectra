@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE CDXML SYSTEM "https://www.cambridgesoft.com/xml/cdxml.dtd">
+<CDXML><page id="1"><fragment id="2">
+  <n id="10" p="0 80"><t><s>S=1/2</s></t></n>
+  <n id="20" p="80 0"><t><s>S=1/2</s></t></n>
+  <n id="30" p="160 80"><t><s>S=1/2</s></t></n>
+  <b id="40" B="10" E="20" J_meV="1"/>
+  <b id="50" B="20" E="30" J_meV="1"/>
+  <b id="60" B="10" E="30" J_meV="1"/>
+</fragment></page></CDXML>

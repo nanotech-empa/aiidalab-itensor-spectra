@@ -43,3 +43,46 @@ The spin-chain code is adapted from work by Gonçalo Catarina
 
 See [the local GUI guide](docs/testing/localhost.md), including its exact
 source/runtime admission and feature-specific scientific checks.
+## General spin graph development preview
+
+Open `graph-preview.ipynb` in a **fresh kernel** and run its cells. It imports the
+separate graph development checkouts through that kernel's Python path. It does
+not install packages, load an AiiDA profile, submit calculations, restart the
+daemon, or change any existing Code. The production app remains unchanged.
+
+The canvas supports adding, dragging, selecting and deleting spins, connecting
+arbitrary pairs, editing S and J, undo, and graph JSON export/import. J is in meV;
+positive J is antiferromagnetic in H = Σ J_ij S_i·S_j. Coordinates are presentation
+only; crossing lines do not imply another site. Exported site order is the solver
+order and is preserved explicitly. Automatic ordering optimization is future work.
+
+**Solve small graph** uses exact diagonalization at zero temperature, up to 256
+basis states. It includes the full degenerate ground manifold with equal weights
+and all Sz sectors. Results show energy levels, local isotropic transition weights
+(including elastic weight), and exchange-pair correlations. Clicking a dot selects
+its site spectrum. Changing physical inputs invalidates old results; rearranging
+coordinates does not. This preview is distinct from the finite-temperature
+low-energy-manifold approximation used by the tensor-network workflow.
+
+CDXML import accepts one explicit node/bond fragment. Standard external CDXML DTD
+headers are stripped without retrieval; entities/internal DTDs are rejected. Node
+labels `S=1/2` (or a `Spin` attribute) and explicit bond `J_meV` attributes or attached
+`J=...` labels are recognized. Unspecified S/J values remain unset for review;
+chemical elements, bond orders and distances never supply physics defaults.
+Nested fragments, repeat units and free graphical strokes require manual expansion
+or editing. `examples/spin-triangle.cdxml` demonstrates the constrained convention.
+
+The new `General spin graph — Heisenberg` model is also registered in the regular
+submission/result interfaces. Existing Code pairs are blocked for this model;
+a future tensor-network deployment must explicitly declare `supports_spin_graph`.
+No graph Code has been registered and the shared daemon has not been reloaded.
+The optional `graph` extra declares the new canvas dependency, `anywidget`; it is
+already available in the preview environment and was not installed by this task.
+
+Validation includes analytic dimer/triangle results, local spectral sum rules,
+CDXML review behavior, fresh-kernel notebook execution, browser editing interactions
+and companion Julia graph checks. The current container has Python 3.12.11,
+AiiDA 2.8.0, AiiDAlab 26.5.2, ipywidgets 8.1.8 and anywidget 0.9.21. It has been left
+untouched to protect production. This is not modern-platform qualification:
+release validation still needs AiiDA >=2.9.2 and AiiDAlab >=26.9.0, a graph-capable
+runtime deployment, and submission through the actual app/daemon on that stack.
