@@ -29,7 +29,7 @@ def solve_graph(graph, expression=DEFAULT_EXPRESSION, parameters=None):
     dimension = prod(dims)
     if dimension > MAX_DIMENSION:
         raise ValueError(
-            f"Exact preview is limited to {MAX_DIMENSION} basis states; this graph needs {dimension}. Use the validated ITensor workflow for larger models."
+            f"This size is not possible with ED in this preview: {dimension} basis states; ED is limited to {MAX_DIMENSION}. Select DMRG for ground-state results."
         )
     compiler = OperatorExpression(expression, parameters if parameters is not None else {})
     try:

@@ -49,9 +49,10 @@ for two spin-½ sites, (Sᵢ·Sⱼ)² = 3/16 I − ½(Sᵢ·Sⱼ).</p>
 <p><b>Checks and limits.</b> Undefined names, missing sites, unsupported syntax and non-Hermitian H produce an error before diagonalization.
 For instance <code>Sp(1)</code> alone is not Hermitian; <code>(Sp(1)+Sm(1))/2</code> is Sx(1).
 Use **2 rather than ^2. Nested sums, loops, indexing, attributes and Python code are unavailable.
-This preview uses the full Hilbert space (up to 256 basis states), so anisotropy and transverse fields do not require conservation of Sz.
-It runs at T=0 and gives equal weight to all degenerate ground states.
-The site selector measures the local x+y+z spin spectrum; it does not change H.
+The ED option uses the full Hilbert space (up to 256 basis states), so anisotropy and transverse fields do not require conservation of Sz.
+ED runs at T=0 and gives equal weight to all degenerate ground states.
+The ED site selector measures the local x+y+z spin spectrum; it does not change H.
+The DMRG option compiles the same language to local operator products without a full Hilbert matrix. It returns one ground-state candidate and convergence diagnostics; see its separate guide for ordering and limitations.
 These custom expressions are available only in this isolated preview, pending physics review.</p>
 </details>
 """
