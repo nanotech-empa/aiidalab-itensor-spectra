@@ -409,7 +409,7 @@ class GraphWorkbench(ipw.VBox):
             self.results.clear_output(wait=False)
             self._set_busy(True)
             self.status.value = (
-                "Starting the isolated DMRG process. The first run includes Julia compilation."
+                "Preparing the DMRG calculation. Progress will appear after the first sweep."
             )
             self._task = loop.create_task(self._watch_dmrg(self._run))
         except (ValueError, TypeError, RuntimeError, OSError) as error:
