@@ -5,6 +5,7 @@ import html
 import json
 from base64 import b64encode
 from copy import deepcopy
+from io import BytesIO
 from math import prod
 from pathlib import Path
 
@@ -13,7 +14,7 @@ import ipywidgets as ipw
 import matplotlib.pyplot as plt
 import numpy as np
 import traitlets
-from IPython.display import display
+from IPython.display import HTML, Image
 
 from .graph_import import import_cdxml
 from .graph_language import DEFAULT_EXPRESSION, parse_parameters, validate_parameters
@@ -189,6 +190,8 @@ class GraphWorkbench(ipw.VBox):
     """Small finite graphs solved in this kernel, with no AiiDA profile/daemon."""
 
     def __init__(self):
+        from .notebook_layout import FULL_PAGE_STYLE
+
         self.editor = SpinGraphEditor()
         self.expression = ipw.Textarea(
             value=DEFAULT_EXPRESSION,
@@ -258,7 +261,8 @@ class GraphWorkbench(ipw.VBox):
         super().__init__(
             [
                 ipw.HTML(
-                    "<h2>General spin graph — custom Hamiltonian</h2><p>Isolated T=0 preview. Choose exact diagonalization for small-system levels and spectra, or DMRG for a ground-state candidate and convergence diagnostics. ED averages all degenerate ground states; DMRG returns one state.</p>"
+                    FULL_PAGE_STYLE
+                    + "<h2>General spin graph — custom Hamiltonian</h2><p>Isolated T=0 preview. Choose exact diagonalization for small-system levels and spectra, or DMRG for a ground-state candidate and convergence diagnostics. ED averages all degenerate ground states; DMRG returns one state.</p>"
                 ),
                 self.text_panel,
                 self.editor,
@@ -280,6 +284,7 @@ class GraphWorkbench(ipw.VBox):
                 self.results,
             ]
         )
+        self.add_class("model-hamiltonians-page")
         self._solver_changed()
 
     def load_graph_text(self, source):
@@ -479,6 +484,9 @@ class GraphWorkbench(ipw.VBox):
             self.site.options = [
                 (str(i), i) for i in range(1, len(result["graph"]["site_spins"]) + 1)
             ]
+            self.site.value = min(
+                max(1, self.editor.canvas.selected_site), len(result["graph"]["site_spins"])
+            )
             self.status.value = f"E₀ = {result['energies_meV'][0]:.8g} meV · ground degeneracy {result['ground_degeneracy']} · dimension {result['dimension']}"
             self._plot()
         except (ValueError, TypeError) as error:
@@ -579,32 +587,35 @@ class GraphWorkbench(ipw.VBox):
         if self.site.value is None:
             return
         result = self.result
-        with self.results:
-            self.results.clear_output(wait=True)
-            fig, axes = plt.subplots(1, 2, figsize=(10, 3.4))
-            gap = result["energies_meV"] - result["energies_meV"][0]
-            for energy in gap:
-                axes[0].hlines(energy, 0, 1, color="#167a91", alpha=0.6)
-            axes[0].set(xticks=[], ylabel="E − E₀ (meV)", title="Full-system energy levels")
-            omega, weight = result["transitions"][self.site.value]
-            mask = weight > 1e-12
-            axes[1].vlines(omega[mask], 0, weight[mask], color="#167a91", linewidth=2)
-            axes[1].set(
-                xlabel="Excitation energy (meV)",
-                ylabel="Transition weight",
-                title=f"Local spin spectrum (x+y+z) · site {self.site.value}",
+        # Use explicit output state, as for DMRG, so callback parent messages
+        # cannot hide the plot or its correlation table.
+        self.results.outputs = ()
+        fig, axes = plt.subplots(1, 2, figsize=(10, 3.4))
+        gap = result["energies_meV"] - result["energies_meV"][0]
+        for energy in gap:
+            axes[0].hlines(energy, 0, 1, color="#167a91", alpha=0.6)
+        axes[0].set(xticks=[], ylabel="E − E₀ (meV)", title="Full-system energy levels")
+        omega, weight = result["transitions"][self.site.value]
+        mask = weight > 1e-12
+        axes[1].vlines(omega[mask], 0, weight[mask], color="#167a91", linewidth=2)
+        axes[1].set(
+            xlabel="Excitation energy (meV)",
+            ylabel="Transition weight",
+            title=f"Local spin spectrum (x+y+z) · site {self.site.value}",
+        )
+        fig.tight_layout()
+        image = BytesIO()
+        fig.savefig(image, format="png", dpi=fig.dpi, bbox_inches="tight")
+        self.results.append_display_data(Image(data=image.getvalue()))
+        plt.close(fig)
+        rows = "".join(
+            f"<tr><td>{i}–{j}</td><td>{value:.8g}</td></tr>"
+            for (i, j), value in result["correlations"].items()
+        )
+        self.results.append_display_data(
+            HTML(
+                "<p>Spectrum = Szz + ½(S⁺⁻ + S⁻⁺), including elastic weight at zero energy.</p><table><tr><th>Connection</th><th>⟨Sᵢ·Sⱼ⟩</th></tr>"
+                + rows
+                + "</table>"
             )
-            fig.tight_layout()
-            display(fig)
-            plt.close(fig)
-            rows = "".join(
-                f"<tr><td>{i}–{j}</td><td>{value:.8g}</td></tr>"
-                for (i, j), value in result["correlations"].items()
-            )
-            display(
-                ipw.HTML(
-                    "<p>Spectrum = Szz + ½(S⁺⁻ + S⁻⁺), including elastic weight at zero energy.</p><table><tr><th>Connection</th><th>⟨Sᵢ·Sⱼ⟩</th></tr>"
-                    + rows
-                    + "</table>"
-                )
-            )
+        )
