@@ -7,6 +7,7 @@ import ipywidgets as ipw
 
 from .graph_language import DEFAULT_EXPRESSION
 from .graph_schema import GRAPH_MODEL_IDENTIFIER, normalize_spin_graph
+from .hubbard import MODEL_IDENTIFIER as HUBBARD_MODEL_IDENTIFIER
 from .models import MIXED_MODEL_IDENTIFIER, MODEL_IDENTIFIER, MODEL_REGISTRY, collect_parameters
 from .notebook_layout import FULL_PAGE_STYLE
 
@@ -56,12 +57,15 @@ class SimulationWidget(ipw.VBox):
         self._closed = False
         self.views = {}
         self.model = ipw.Dropdown(
-            description="Spin model",
+            description="Model",
             options=[
                 (MODEL_REGISTRY[key].label, key)
                 for key in (MODEL_IDENTIFIER, MIXED_MODEL_IDENTIFIER)
             ]
-            + [("General spin graph / custom Hamiltonian", GRAPH_MODEL_IDENTIFIER)],
+            + [
+                ("General spin graph / custom Hamiltonian", GRAPH_MODEL_IDENTIFIER),
+                ("Hubbard / extended Hubbard", HUBBARD_MODEL_IDENTIFIER),
+            ],
             layout=ipw.Layout(width="95%"),
             style={"description_width": "110px"},
         )
@@ -81,7 +85,7 @@ class SimulationWidget(ipw.VBox):
             [
                 ipw.HTML(
                     FULL_PAGE_STYLE
-                    + "<h2>Model Hamiltonians</h2><p>Choose a spin model. Define its parameters with the form, text, a drawing or an imported structure. Chain workflows provide restartable AiiDA DMRG and spectra; general graphs provide local ED or ground-state DMRG.</p>"
+                    + "<h2>Model Hamiltonians</h2><p>Choose a spin or Hubbard model. Define its parameters with the form, text, a drawing or an imported structure. Chain workflows provide restartable AiiDA DMRG and spectra; general spin and Hubbard graphs provide local ED or DMRG.</p>"
                 ),
                 self.model,
                 self.body,
@@ -110,13 +114,20 @@ class SimulationWidget(ipw.VBox):
     def _select(self, change=None):
         self.status.value = ""
         graph = self.model.value == GRAPH_MODEL_IDENTIFIER
-        if graph:
+        hubbard = self.model.value == HUBBARD_MODEL_IDENTIFIER
+        if hubbard:
+            if "hubbard" not in self.views:
+                from .hubbard_ui import HubbardWorkbench
+
+                self.views["hubbard"] = HubbardWorkbench()
+            view = self.views["hubbard"]
+        elif graph:
             view = self._graph_view()
         else:
             view = self._chain_view()
             view.model.value = self.model.value
         self.body.children = (view,)
-        self.to_graph.layout.display = "none" if graph else ""
+        self.to_graph.layout.display = "none" if graph or hubbard else ""
         self.to_chain.layout.display = "" if graph else "none"
 
     def _to_graph(self, button=None):

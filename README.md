@@ -92,6 +92,54 @@ The original graph notebooks remain development examples; normal use starts in
 the app. Hubbard support will be added as another model module after its physics
 and fermionic implementation are validated.
 
+## Hubbard / extended Hubbard
+
+The normal **New simulation** page also offers **Hubbard / extended Hubbard**.
+This local module has its own fermionic ED and DMRG implementation, independent
+of the spin-expression compiler and the installed AiiDA backend. It supports real,
+spin-independent hopping, site-dependent U and orbital energies, and arbitrary
+pairwise density interactions. All parameters are in **eV**:
+
+```text
+chain 4 t=1 U=4 V=1
+electrons 4
+Sz 0
+site 2 U=5 epsilon=0.2
+bond 1 3 t=0.2
+bond 2 4 V=0.3
+```
+
+The hopping convention is `-t * (c†i cj + c†j ci)` for each spin, and V multiplies
+unshifted `ni*nj`, counting each undirected pair once. Text, the orbital drawing,
+complete JSON import/export, and carbon-only CDXML import share one model.
+CDXML import uses explicitly selected U/t/V defaults; chemical bond orders do not
+set hopping. Review all values and the electron number before solving.
+
+ED is limited to 1024 states in the fixed N/Sz sector. Electron DMRG conserves N
+and Sz and reports energy, total spin, local charge/double occupancy, spin/charge
+correlations, natural occupations, sweep diagnostics and bond entropy. Optional
+Sz=0/Sz=1 calculations estimate a singlet–triplet gap only when the resulting spin
+checks identify the states. Incomplete convergence is explicitly labeled.
+Checkpoints are saved after complete sweeps; GUI checkpoint restart is future work.
+
+The examples include an analytic two-orbital model and the 26-orbital phenalenyl
+dimers from Catarina et al., DOI `10.1021/acs.nanolett.4c03518`. The reference uses
+SI Figure S10 labels and ordering, SI S10–S18 hoppings, U=7.29 eV and V=2.916 eV.
+**Suggest better order**, **Apply proposed order**, and **Use paper order** permit
+comparison of the same physical Hamiltonian in different MPS orders. The paper's
+reported gaps are reference targets; loading its preset is not a reproduction.
+Its stringent convergence required bond dimensions up to about 5000, exceeding
+this shared local preview's cap of 512 and 1024 MiB storage guard. Increase accuracy
+only within those guards; a dedicated compute deployment is required for larger runs.
+The existing spin runtime, AiiDA Codes, daemon and remote jobs are unchanged.
+
+CLI validation/export never starts a calculation and refuses to overwrite files:
+
+```bash
+python -m aiidalab_itensor_spectra.hubbard_cli model.hubbard --output model.json
+python -m aiidalab_itensor_spectra.hubbard_cli --preset phena0 --output phena.json
+```
+
 ## General spin graph development preview
 
 Open `graph-preview.ipynb` in a **fresh kernel** and run its cells. It imports the
