@@ -101,8 +101,12 @@ def test_workbench_solves_without_loading_aiida_profile(monkeypatch):
     widget = GraphWorkbench()
     widget._solve()
     assert widget.result["dimension"] == 16
+    assert "image/png" in widget.results.outputs[0]["data"]
+    assert "⟨Sᵢ·Sⱼ⟩" in widget.results.outputs[1]["data"]["text/html"]
     widget.editor.canvas.selected_site = 3
     assert widget.site.value == 3
+    assert len(widget.results.outputs) == 2
+    assert "image/png" in widget.results.outputs[0]["data"]
     changed = dict(widget.editor.value)
     changed["site_spins"] = [1, 0.5, 0.5, 0.5]
     widget.editor.value = changed

@@ -8,6 +8,7 @@ import ipywidgets as ipw
 from .graph_language import DEFAULT_EXPRESSION
 from .graph_schema import GRAPH_MODEL_IDENTIFIER, normalize_spin_graph
 from .models import MIXED_MODEL_IDENTIFIER, MODEL_IDENTIFIER, MODEL_REGISTRY, collect_parameters
+from .notebook_layout import FULL_PAGE_STYLE
 
 
 def graph_from_chain(parameters):
@@ -79,7 +80,8 @@ class SimulationWidget(ipw.VBox):
         super().__init__(
             [
                 ipw.HTML(
-                    "<h2>Model Hamiltonians</h2><p>Choose a spin model. Define its parameters with the form, text, a drawing or an imported structure. Chain workflows provide restartable AiiDA DMRG and spectra; general graphs provide local ED or ground-state DMRG.</p>"
+                    FULL_PAGE_STYLE
+                    + "<h2>Model Hamiltonians</h2><p>Choose a spin model. Define its parameters with the form, text, a drawing or an imported structure. Chain workflows provide restartable AiiDA DMRG and spectra; general graphs provide local ED or ground-state DMRG.</p>"
                 ),
                 self.model,
                 self.body,
@@ -87,6 +89,7 @@ class SimulationWidget(ipw.VBox):
                 self.status,
             ]
         )
+        self.add_class("model-hamiltonians-page")
         self._select()
 
     def _chain_view(self):

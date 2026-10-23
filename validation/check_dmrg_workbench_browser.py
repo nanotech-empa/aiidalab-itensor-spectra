@@ -155,11 +155,87 @@ def check_arrangement(driver, wait, root):
     )
 
 
+def check_no_output_scroll(driver, wait, root, classic):
+    def assert_expanded():
+        measurements = driver.execute_script("""
+            const app = document.querySelector('.model-hamiltonians-page');
+            const areas = [];
+            for (let node = app; node; node = node.parentElement) {
+                if (node.matches('.output_scroll, .jp-Cell-outputArea')) {
+                    const css = getComputedStyle(node);
+                    areas.push({height: node.clientHeight, content: node.scrollHeight,
+                        overflow: css.overflowY, shadow: css.boxShadow});
+                }
+            }
+            return areas;
+        """)
+        assert measurements, "No notebook output container found"
+        assert all(
+            item["overflow"] == "visible"
+            and item["height"] >= item["content"] - 2
+            and item["shadow"] == "none"
+            for item in measurements
+        ), measurements
+
+    # Reproduce the fixed-height output shown in the report, even in an old copy
+    # with scrolling enabled or a manually resized JupyterLab output.
+    if classic:
+        driver.execute_script("""
+            const cell = Jupyter.notebook.get_cells().find(c => c.cell_type === 'code');
+            cell.output_area.scroll_state = true;
+            cell.output_area.scroll_area();
+        """)
+    else:
+        driver.execute_script("""
+            document.querySelector('.jp-CodeCell').classList.add('jp-mod-outputsScrolled');
+            document.querySelector('.jp-Cell-outputArea').style.height = '300px';
+        """)
+    assert_expanded()
+    Select(
+        driver.find_element(By.CSS_SELECTOR, ".model-hamiltonians-selector select")
+    ).select_by_visible_text("General spin graph / custom Hamiltonian")
+    wait.until(
+        lambda d: len(d.find_elements(By.CSS_SELECTOR, ".spin-graph-editor svg circle")) == 4
+    )
+    assert_expanded()
+    next(
+        b for b in driver.find_elements(By.TAG_NAME, "button") if b.text.strip() == "Solve with ED"
+    ).click()
+    wait.until(lambda d: "E₀ =" in d.find_element(By.TAG_NAME, "body").text)
+    wait.until(lambda d: d.find_elements(By.CSS_SELECTOR, ".model-hamiltonians-page img"))
+    assert_expanded()
+    # Unrelated notebook outputs retain their scroll behavior.
+    assert driver.execute_script("""
+        const control = document.createElement('div');
+        control.className = 'output_scroll';
+        control.style.cssText = 'height:100px;overflow:auto';
+        document.body.append(control);
+        const unchanged = getComputedStyle(control).overflowY === 'auto' && control.clientHeight === 100;
+        control.remove(); return unchanged;
+    """)
+    driver.execute_script(
+        "document.querySelector('.model-hamiltonians-page').scrollIntoView({block:'start'})"
+    )
+    driver.save_screenshot(str(root / "expanded-app.png"))
+    print(
+        "Browser passed: app expands in chain and graph views, including ED plots, with output scrolling enabled; unrelated output unaffected.",
+        flush=True,
+    )
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--firefox", required=True)
     parser.add_argument("--geckodriver", required=True)
+    parser.add_argument(
+        "--classic", action="store_true", help="Check the classic notebook interface"
+    )
+    parser.add_argument(
+        "--no-output-scroll",
+        action="store_true",
+        help="Check page-height output before and after ED instead of running DMRG",
+    )
     parser.add_argument(
         "--arrangement",
         action="store_true",
@@ -185,12 +261,16 @@ def main():
         + f"sys.path[:0] = {json.dumps([str(app)] if args.integrated else [str(backend), str(app)])}\n"
         + "from IPython.display import display\n"
     )
+    if args.no_output_scroll:
+        startup += 'get_ipython().run_line_magic("matplotlib", "inline")\n'
     if args.integrated:
         startup += "from aiidalab_itensor_spectra.simulation import SimulationWidget\napplication = SimulationWidget()\ndisplay(application)"
     else:
         startup += "from aiidalab_itensor_spectra.graph_editor import GraphWorkbench\nworkbench = GraphWorkbench()\ndisplay(workbench)"
     notebook = nbformat.v4.new_notebook(
-        cells=[nbformat.v4.new_code_cell(startup)],
+        cells=[
+            nbformat.v4.new_code_cell(startup, metadata={"scrolled": bool(args.no_output_scroll)})
+        ],
         metadata={
             "kernelspec": {"name": "python3", "display_name": "Python 3", "language": "python"}
         },
@@ -258,17 +338,44 @@ def main():
         )
         driver.set_window_size(1360, 1000)
         driver.set_page_load_timeout(45)
-        driver.get(url + "/lab/tree/preview.ipynb?token=" + token)
-        wait = WebDriverWait(driver, 90)
-        wait.until(lambda d: d.find_elements(By.CSS_SELECTOR, ".jp-Notebook .jp-CodeCell"))
-        wait.until(
-            lambda d: not any(node.is_displayed() for node in d.find_elements(By.ID, "main-logo"))
+        notebook_path = (
+            "/nbclassic/notebooks/preview.ipynb" if args.classic else "/lab/tree/preview.ipynb"
         )
-        driver.find_element(By.CSS_SELECTOR, ".jp-Notebook .jp-CodeCell").click()
-        ActionChains(driver).key_down(Keys.CONTROL).send_keys(Keys.ENTER).key_up(
-            Keys.CONTROL
-        ).perform()
+        driver.get(url + notebook_path + "?token=" + token)
+        wait = WebDriverWait(driver, 90)
+        if args.classic:
+            wait.until(
+                lambda d: d.execute_script(
+                    "return !!(window.Jupyter && Jupyter.notebook && Jupyter.notebook.kernel && Jupyter.notebook.kernel.is_connected())"
+                )
+            )
+            loaded = driver.execute_async_script("""
+                const done = arguments[arguments.length - 1];
+                require(['nbextensions/jupyter-js-widgets/extension'], extension => {
+                    Promise.resolve(extension.load_ipython_extension()).then(
+                        () => done(true), error => done(String(error)));
+                }, error => done(String(error)));
+            """)
+            assert loaded is True, loaded
+            driver.execute_script("Jupyter.notebook.execute_all_cells()")
+        else:
+            wait.until(lambda d: d.find_elements(By.CSS_SELECTOR, ".jp-Notebook .jp-CodeCell"))
+            wait.until(
+                lambda d: (
+                    not any(node.is_displayed() for node in d.find_elements(By.ID, "main-logo"))
+                )
+            )
+            driver.find_element(By.CSS_SELECTOR, ".jp-Notebook .jp-CodeCell").click()
+            ActionChains(driver).key_down(Keys.CONTROL).send_keys(Keys.ENTER).key_up(
+                Keys.CONTROL
+            ).perform()
         print("Browser: executed preview notebook", flush=True)
+        if args.no_output_scroll:
+            wait.until(
+                lambda d: d.find_elements(By.CSS_SELECTOR, ".model-hamiltonians-selector select")
+            )
+            check_no_output_scroll(driver, wait, root, args.classic)
+            return
         if args.integrated:
             selector = wait.until(
                 lambda d: d.find_element(By.CSS_SELECTOR, ".model-hamiltonians-selector select")
