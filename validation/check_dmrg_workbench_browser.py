@@ -84,6 +84,11 @@ def main():
     parser.add_argument("--firefox", required=True)
     parser.add_argument("--geckodriver", required=True)
     parser.add_argument(
+        "--integrated",
+        action="store_true",
+        help="Use the normal unified app and the installed AiiDA backend",
+    )
+    parser.add_argument(
         "--graph-text",
         action="store_true",
         help="Check text/drawing synchronization and ED instead of running DMRG",
@@ -93,15 +98,17 @@ def main():
     root.mkdir(parents=True, exist_ok=True, mode=0o700)
     app = Path(__file__).resolve().parents[1]
     backend = app.parent / "itensor-spin-graph" / "src"
+    startup = (
+        "import sys\n"
+        + f"sys.path[:0] = {json.dumps([str(app)] if args.integrated else [str(backend), str(app)])}\n"
+        + "from IPython.display import display\n"
+    )
+    if args.integrated:
+        startup += "from aiidalab_itensor_spectra.simulation import SimulationWidget\napplication = SimulationWidget()\ndisplay(application)"
+    else:
+        startup += "from aiidalab_itensor_spectra.graph_editor import GraphWorkbench\nworkbench = GraphWorkbench()\ndisplay(workbench)"
     notebook = nbformat.v4.new_notebook(
-        cells=[
-            nbformat.v4.new_code_cell(
-                "import sys\n"
-                + f"sys.path[:0] = {json.dumps([str(backend), str(app)])}\n"
-                + "from aiidalab_itensor_spectra.graph_editor import GraphWorkbench\n"
-                + "from IPython.display import display\nworkbench = GraphWorkbench()\ndisplay(workbench)"
-            )
-        ],
+        cells=[nbformat.v4.new_code_cell(startup)],
         metadata={
             "kernelspec": {"name": "python3", "display_name": "Python 3", "language": "python"}
         },
@@ -180,6 +187,69 @@ def main():
             Keys.CONTROL
         ).perform()
         print("Browser: executed preview notebook", flush=True)
+        if args.integrated:
+            selector = wait.until(
+                lambda d: d.find_element(By.CSS_SELECTOR, ".model-hamiltonians-selector select")
+            )
+
+            def find_button(label):
+                return next(
+                    b
+                    for b in driver.find_elements(By.TAG_NAME, "button")
+                    if b.text.strip() == label
+                )
+
+            find_button("Edit this chain as text / drawing").click()
+            wait.until(
+                lambda d: (
+                    len(d.find_elements(By.CSS_SELECTOR, ".spin-graph-editor svg circle")) == 11
+                )
+            )
+            textarea = driver.find_element(By.CSS_SELECTOR, ".graph-text-source textarea")
+            assert "chain 11" in textarea.get_attribute("value")
+            driver.execute_script(
+                "arguments[0].value='chain 3 S=1/2 J=2\\nsite 2 S=1';arguments[0].dispatchEvent(new Event('input',{bubbles:true}));",
+                textarea,
+            )
+            wait.until(lambda d: "Draft not applied" in d.find_element(By.TAG_NAME, "body").text)
+            find_button("Apply text to graph").click()
+            wait.until(
+                lambda d: (
+                    len(d.find_elements(By.CSS_SELECTOR, ".spin-graph-editor svg circle")) == 3
+                )
+            )
+            find_button("Use this chain for DMRG + spectra").click()
+            wait.until(
+                lambda d: (
+                    Select(selector).first_selected_option.text
+                    == "General nearest-neighbour mixed-spin chain"
+                )
+            )
+            wait.until(
+                lambda d: any(
+                    field.get_attribute("value") == "0.5, 1.0, 0.5"
+                    for field in d.find_elements(By.TAG_NAME, "input")
+                )
+            )
+            wait.until(
+                lambda d: (
+                    "No calculation has been submitted" in d.find_element(By.TAG_NAME, "body").text
+                )
+            )
+            find_button("Edit this chain as text / drawing").click()
+            textarea = wait.until(
+                lambda d: d.find_element(By.CSS_SELECTOR, ".graph-text-source textarea")
+            )
+            driver.execute_script(
+                "arguments[0].value='chain 4 S=1/2 J=1';arguments[0].dispatchEvent(new Event('input',{bubbles:true}));",
+                textarea,
+            )
+            wait.until(lambda d: "Draft not applied" in d.find_element(By.TAG_NAME, "body").text)
+            find_button("Apply text to graph").click()
+            print(
+                "Browser: unified app, chain ↔ text/graph physics transfer, no submission",
+                flush=True,
+            )
         wait.until(
             lambda d: len(d.find_elements(By.CSS_SELECTOR, ".spin-graph-editor svg circle")) == 4
         )

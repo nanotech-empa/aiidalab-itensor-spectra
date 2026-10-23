@@ -1,4 +1,4 @@
-# AiiDAlab ITensor spin spectra
+# Model Hamiltonians
 
 A compact AiiDAlab application for the validated aiida-itensor-spin
 WorkChains. Scientific CalcJobs, parsers, Julia code, checkpointing, and restart
@@ -39,12 +39,62 @@ explicitly marked "not recorded"; a configured cap is never shown as a measureme
 The spin-chain code is adapted from work by Gonçalo Catarina
 ([@GCatarina](https://github.com/GCatarina)).
 
+## Unified model setup
+
+Open the app's normal **New simulation** page (`submit.ipynb`). Its **Spin model**
+selector now includes the existing impurity/mixed-spin chain workflows and
+**General spin graph / custom Hamiltonian**. The latter provides drawing,
+CDXML/JSON import, graph text input, a Hamiltonian expression, and local ED/DMRG.
+The chain options retain the existing restartable AiiDA submission path.
+Search, restart and scientific viewers keep their existing entry pages.
+
+**Edit this chain as text / drawing** expands the current chain's actual S/J
+values into the graph editor. **Use this chain for DMRG + spectra** copies an
+applied, open nearest-neighbour Heisenberg chain back into the established
+mixed-spin submission form. Neither action submits a calculation. Review sectors,
+temperature, numerical controls and execution settings before clicking Submit.
+Custom Hamiltonians, rings and extra connections are rejected by this transfer;
+they remain available through the general graph solvers. Pending graph drafts
+are preserved until explicitly applied or replaced.
+
+The frontend validates its own graph inputs and works with the currently
+installed chain backend. It offers graph AiiDA submission only if that backend
+explicitly registers the model and a suitable graph Code is available. This is
+separate from the local graph solver, which needs no graph-capable AiiDA Code.
+
+Local general DMRG can use a frozen Julia runtime exported from the backend
+repository, independently of the installed workflow package:
+
+```bash
+python -m aiidalab_itensor_spectra.model_runtime \
+  --source /path/to/aiida-itensor-spin --revision COMMIT \
+  --destination /path/to/new/model-runtime --configure
+```
+
+This copies four committed Julia/project files and records their SHA256 hashes.
+It installs no packages and registers no Codes. Configuration lives in
+`~/.config/aiidalab-itensor-spectra/model-runtime.json`; alternatively set
+`ITENSOR_MODEL_RUNTIME` to an exported runtime directory. Checksums are verified
+before every run, and the revision/hashes are saved with the result. An explicitly
+configured runtime that fails validation is never replaced silently. Without
+configuration, a backend development checkout containing the general engine can
+still be used. The local limits and convergence qualifications below still apply.
+
+The initial live integration deliberately preserves the installed AiiDA backend,
+daemon, Python dependencies and all existing remote Codes while L50 continues.
+The original graph notebooks remain development examples; normal use starts in
+the app. Hubbard support will be added as another model module after its physics
+and fermionic implementation are validated.
+
 ## General spin graph development preview
 
 Open `graph-preview.ipynb` in a **fresh kernel** and run its cells. It imports the
 separate graph development checkouts through that kernel's Python path. It does
 not install packages, load an AiiDA profile, submit calculations, restart the
-daemon, or change any existing Code. The production app remains unchanged.
+daemon, or change any existing Code. Ordinary use now starts in the integrated app.
+
+The same workbench is now also available from the normal app. The optional
+development notebooks do not replace the ordinary New simulation page.
 
 The canvas supports adding, dragging, selecting and deleting spins, connecting
 arbitrary pairs, editing S and J, undo, and graph JSON export/import. J is in meV;
@@ -101,7 +151,7 @@ sets a custom Hamiltonian, using the same safe operator language and coefficient
 file syntax as the GUI. The CLI is also usable after package installation; no
 installation is needed in this isolated preview.
 
-**Solve small graph** uses exact diagonalization at zero temperature, up to 256
+**Solve with ED** uses exact diagonalization at zero temperature, up to 256
 basis states. It includes the full degenerate ground manifold with equal weights
 and the full Hilbert space. Results show energy levels, local x+y+z transition weights
 (including elastic weight), and exchange-pair correlations. Clicking a dot selects
@@ -128,7 +178,7 @@ The restricted parser never executes Python. It accepts only documented operator
 arithmetic and checks Hermiticity. ED uses full-space diagonalization without
 assuming conservation of Sz. The complete-model export/import preserves the graph,
 expression and named coefficients together; the canvas export contains the drawing
-only. Custom expressions remain confined to this local preview. Physics review
+only. Custom expressions run through the local graph solvers. Physics review
 with Gonçalo is still required before production use.
 
 Choose **Exact diagonalization (ED)** or **DMRG — ground state** from the solver
@@ -201,6 +251,9 @@ Validation includes analytic dimer/triangle results, local spectral sum rules,
 CDXML review behavior, fresh-kernel notebook execution, browser editing interactions
 and companion Julia graph checks. The current container has Python 3.12.11,
 AiiDA 2.8.0, AiiDAlab 26.5.2, ipywidgets 8.1.8 and anywidget 0.9.21. It has been left
-untouched to protect production. This is not modern-platform qualification:
+unchanged at the environment/backend level to protect production. The frontend-only
+integration on `feature/general-spin-graph-ui` retains this existing runtime as a
+temporary compatibility window while L50 completes. It does not lower the modern
+support targets. This is not modern-platform qualification:
 release validation still needs AiiDA >=2.9.2 and AiiDAlab >=26.9.0, a graph-capable
 runtime deployment, and submission through the actual app/daemon on that stack.

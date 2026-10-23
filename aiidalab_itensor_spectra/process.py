@@ -7,7 +7,6 @@ from aiida import orm
 from aiida.engine import submit
 from aiida.plugins import WorkflowFactory
 from aiida_itensor_spin.contracts import (
-    GRAPH_MODEL_IDENTIFIER,
     MIXED_MODEL_IDENTIFIER,
     MOMENT_CONVENTION,
     build_sector_ensemble_plan,
@@ -18,6 +17,7 @@ from aiida_itensor_spin.contracts import (
 )
 
 from . import APP_IDENTIFIER, __version__
+from .graph_schema import GRAPH_MODEL_IDENTIFIER
 
 GS_PREFIX = "itensor-spin-gs-"
 SEG_PREFIX = "itensor-spin-segment-"
@@ -91,6 +91,11 @@ def build_workchain(
 ):
     """Build either one fixed-model workflow or a generic sector ensemble."""
     raw_parameters = dict(parameters)
+    if raw_parameters.get("model") == GRAPH_MODEL_IDENTIFIER:
+        from .models import supports_graph_submission
+
+        if not supports_graph_submission():
+            raise ValueError("The installed workflow backend does not support general graphs. Use the local graph solvers, or copy a supported open Heisenberg chain to the chain workflow.")
     is_ensemble = requested_sectors is not None
     if is_ensemble and raw_parameters.get("model") not in {MIXED_MODEL_IDENTIFIER, GRAPH_MODEL_IDENTIFIER}:
         raise ValueError("Explicit sector ensembles require the general mixed-spin model")

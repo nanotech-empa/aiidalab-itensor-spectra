@@ -5,8 +5,9 @@ import json
 from fractions import Fraction
 from itertools import groupby
 
-from aiida_itensor_spin.contracts import GRAPH_MODEL_IDENTIFIER, MODEL_IDENTIFIER
+from aiida_itensor_spin.contracts import MODEL_IDENTIFIER
 
+from .graph_schema import GRAPH_MODEL_IDENTIFIER
 from .models import MODEL_REGISTRY
 
 
