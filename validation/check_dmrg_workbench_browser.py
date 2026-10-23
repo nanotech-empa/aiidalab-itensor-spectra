@@ -78,11 +78,93 @@ def check_graph_text(driver, wait, root):
     )
 
 
+def check_arrangement(driver, wait, root):
+    def button(label):
+        return driver.find_element(By.CSS_SELECTOR, f'.spin-graph-editor [data-action="{label}"]')
+
+    def geometry():
+        return driver.execute_script(
+            "return [...document.querySelectorAll('.spin-graph-editor svg circle')].map(c=>[+c.getAttribute('cx'),+c.getAttribute('cy')])"
+        )
+
+    def clear_nodes():
+        positions = geometry()
+        return all(
+            abs(a[0] - b[0]) >= 88 or abs(a[1] - b[1]) >= 98
+            for i, a in enumerate(positions)
+            for b in positions[:i]
+        )
+
+    source = driver.find_element(By.CSS_SELECTOR, ".graph-text-source textarea")
+    text = "sites 6 S=0.5\nsite 5 S=1\nsite 6 S=1\nbond 1 2 J=1\nbond 1 3 J=0.2\nbond 2 3 J=0.7\nbond 2 4 J=0.8\nbond 4 5 J=0.5\nbond 5 6 J=0.2"
+    driver.execute_script(
+        "arguments[0].value=arguments[1];arguments[0].dispatchEvent(new Event('input',{bubbles:true}));",
+        source,
+        text,
+    )
+    wait.until(lambda d: "Draft not applied" in d.find_element(By.TAG_NAME, "body").text)
+    next(
+        b
+        for b in driver.find_elements(By.TAG_NAME, "button")
+        if b.text.strip() == "Apply text to graph"
+    ).click()
+    wait.until(lambda d: len(geometry()) == 6 and clear_nodes())
+    # Check actual rendered label rectangles, including site labels below circles.
+    assert driver.execute_script("""const svg=document.querySelector('.spin-graph-editor svg');
+      const boxes=[...svg.querySelectorAll('circle,.sg-site-label')].map(n=>n.getBBox());
+      const labels=[...svg.querySelectorAll('.sg-edge-label')].map(n=>n.getBBox());
+      const overlap=(a,b)=>a.x<b.x+b.width&&a.x+a.width>b.x&&a.y<b.y+b.height&&a.y+a.height>b.y;
+      return labels.every((a,i)=>!boxes.some(b=>overlap(a,b))&&!labels.slice(0,i).some(b=>overlap(a,b)));""")
+    circles = driver.find_elements(By.CSS_SELECTOR, ".spin-graph-editor svg circle")
+    driver.execute_script("arguments[0].scrollIntoView({block:'center'})", circles[0])
+    rectangles = [c.rect for c in circles[:2]]
+    ActionChains(driver).move_to_element(circles[0]).click_and_hold().move_by_offset(
+        round(rectangles[1]["x"] - rectangles[0]["x"]),
+        round(rectangles[1]["y"] - rectangles[0]["y"]),
+    ).release().perform()
+    wait.until(lambda d: not clear_nodes())
+    overlapping = geometry()
+    button("arrange").click()
+    wait.until(lambda d: clear_nodes())
+    assert source.get_attribute("value") == text
+    button("undo").click()
+    wait.until(lambda d: geometry() == overlapping)
+    button("arrange").click()
+    wait.until(lambda d: clear_nodes())
+    before = geometry()
+    driver.execute_script("arguments[0].scrollIntoView({block:'start'})", button("arrange"))
+    driver.save_screenshot(str(root / "arranged-six-spins.png"))
+    button("connect").click()
+    driver.find_elements(By.CSS_SELECTOR, ".spin-graph-editor svg circle")[0].click()
+    driver.find_elements(By.CSS_SELECTOR, ".spin-graph-editor svg circle")[5].click()
+    wait.until(
+        lambda d: (
+            len(d.find_elements(By.CSS_SELECTOR, ".sg-edge option")) == 8 and geometry() != before
+        )
+    )
+    button("undo").click()
+    wait.until(
+        lambda d: (
+            len(d.find_elements(By.CSS_SELECTOR, ".sg-edge option")) == 7 and geometry() == before
+        )
+    )
+    (root / "visible-text.txt").write_text(driver.find_element(By.TAG_NAME, "body").text)
+    print(
+        "Browser passed: six-site text graph automatically arranged, rendered labels separated, drag/Arrange/Undo, automatic arrangement after adding a bond and combined Undo.",
+        flush=True,
+    )
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--firefox", required=True)
     parser.add_argument("--geckodriver", required=True)
+    parser.add_argument(
+        "--arrangement",
+        action="store_true",
+        help="Check drawing arrangement and automatic layout instead of running DMRG",
+    )
     parser.add_argument(
         "--integrated",
         action="store_true",
@@ -253,6 +335,9 @@ def main():
         wait.until(
             lambda d: len(d.find_elements(By.CSS_SELECTOR, ".spin-graph-editor svg circle")) == 4
         )
+        if args.arrangement:
+            check_arrangement(driver, wait, root)
+            return
         if args.graph_text:
             check_graph_text(driver, wait, root)
             return

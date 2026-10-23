@@ -99,10 +99,12 @@ def test_widget_pending_draft_atomic_errors_graph_sync_and_preserved_positions()
     text.apply.click()
     assert widget.editor.value == before
     assert "Line 2" in text.message.value
+    widget.editor.canvas.auto_arrange = False
     text.source.value = "chain 4 S=1/2 J=1\nsite 2 S=1"
     text.apply.click()
     assert not text.pending
     assert widget.editor.value["site_positions"] == before["site_positions"]
+    widget.editor.canvas.auto_arrange = True
     assert widget.editor.value["site_spins"][1] == 1
     assert not widget.solve_button.disabled
     changed = deepcopy(widget.editor.value)
