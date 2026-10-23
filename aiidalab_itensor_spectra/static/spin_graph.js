@@ -30,13 +30,17 @@ function render({ model, el }) {
   function selectSite(i){selected=i;edgeIndex=-1;model.set('selected_site',i+1);model.save_changes();draw();}
   function draw(){
     if(!graph)return;svg.replaceChildren();
-    if(!graph.site_positions || graph.site_positions.length!==graph.site_spins.length)graph.site_positions=graph.site_spins.map((_,i)=>[90+i*100,170]);
+    if(!graph.site_positions || graph.site_positions.length!==graph.site_spins.length){const cols=Math.min(graph.site_spins.length,10);graph.site_positions=graph.site_spins.map((_,i)=>[60+(Math.floor(i/cols)%2?cols-1-i%cols:i%cols)*680/Math.max(1,cols-1),55+Math.floor(i/cols)*110]);}
     const positions=graph.site_positions;
+    const height=Math.max(340,...positions.map(p=>p[1]+60));
+    svg.setAttribute('viewBox',`0 0 800 ${height}`);svg.style.height=`${Math.min(640,height)}px`;
+    selected=Math.max(0,Math.min(selected,graph.site_spins.length-1));
     graph.exchange_edges.forEach((edge,k)=>{const a=positions[edge.i-1],b=positions[edge.j-1];if(!a||!b)return;
       const hit=svgElement('line',{x1:a[0],y1:a[1],x2:b[0],y2:b[1],stroke:'transparent','stroke-width':18});
       svgElement('line',{x1:a[0],y1:a[1],x2:b[0],y2:b[1],stroke:k===edgeIndex?'#de7d24':'#6b8696','stroke-width':k===edgeIndex?4:2.5,'pointer-events':'none'});
       const dx=b[0]-a[0],dy=b[1]-a[1],len=Math.hypot(dx,dy)||1,nx=-dy/len,ny=dx/len;
-      const text=svgElement('text',{x:(a[0]+b[0])/2+nx*16,y:(a[1]+b[1])/2+ny*16,'text-anchor':nx>.4?'start':nx<-.4?'end':'middle',fill:'#3c596b','font-size':13},`J=${edge.J_meV??'?'}`);
+      const labelOffset=graph.site_spins.length>12?34:16;
+      const text=svgElement('text',{x:(a[0]+b[0])/2+nx*labelOffset,y:(a[1]+b[1])/2+ny*labelOffset,'text-anchor':nx>.4?'start':nx<-.4?'end':'middle',fill:'#3c596b','font-size':graph.site_spins.length>12?11:13},`J=${edge.J_meV??'?'}`);
       const choose=e=>{e.stopPropagation();if(readOnly())return;edgeIndex=k;draw();};hit.addEventListener('click',choose);text.addEventListener('click',choose);
     });
     positions.forEach((p,i)=>{
@@ -64,7 +68,7 @@ function render({ model, el }) {
     $('[data-action="undo"]').disabled=readOnly()||!history.length;
     $('[data-action="connect"]').textContent=connecting?'Click two spins…':'Connect two spins';
   }
-  svg.addEventListener('pointermove',e=>{if(drag===null)return;if(!drag.changed){remember();drag.changed=true;}const p=point(e);graph.site_positions[drag.index]=[Math.max(35,Math.min(765,p.x)),Math.max(35,Math.min(285,p.y))];draw();});
+  svg.addEventListener('pointermove',e=>{if(drag===null)return;if(!drag.changed){remember();drag.changed=true;}const p=point(e);graph.site_positions[drag.index]=[Math.max(35,Math.min(765,p.x)),Math.max(35,Math.min(svg.viewBox.baseVal.height-55,p.y))];draw();});
   const finish=()=>{if(drag!==null){const changed=drag.changed;drag=null;if(changed)commit();}};svg.addEventListener('pointerup',finish);svg.addEventListener('pointercancel',finish);
   siteField.addEventListener('change',()=>selectSite(Number(siteField.value)));
   edgeField.addEventListener('change',()=>{edgeIndex=Number(edgeField.value);draw();});
@@ -78,7 +82,7 @@ function render({ model, el }) {
     if(action==='undo'&&history.length){graph=history.pop();commit();}
     if(action==='save'){const url=URL.createObjectURL(new Blob([JSON.stringify(graph,null,2)],{type:'application/json'}));const a=document.createElement('a');a.href=url;a.download='spin-graph.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}
   }));
-  const update=()=>{graph=clone(model.get('value'));if(!graph.site_spins)graph={site_spins:[],exchange_edges:[],site_positions:[]};if(edgeIndex>=graph.exchange_edges.length)edgeIndex=-1;draw();};
+  const update=()=>{const incoming=clone(model.get('value'));if(graph&&JSON.stringify(incoming)!==JSON.stringify(graph)){history.length=0;first=null;connecting=false;drag=null;edgeIndex=-1;}graph=incoming;if(!graph.site_spins)graph={site_spins:[],exchange_edges:[],site_positions:[]};if(edgeIndex>=graph.exchange_edges.length)edgeIndex=-1;draw();};
   model.on('change:value',update);model.on('change:read_only',draw);update();
   return ()=>{model.off('change:value',update);model.off('change:read_only',draw);};
 }

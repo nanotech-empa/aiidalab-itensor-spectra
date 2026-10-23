@@ -177,11 +177,20 @@ class GraphWorkbench(ipw.VBox):
             self._numerics_changed,
         )
         self.dmrg_controls.layout.display = "none"
+        from .graph_text_ui import GraphTextControls
+
+        self.graph_text = GraphTextControls(self.editor, self._text_pending_changed)
+        self.text_panel = ipw.Accordion(
+            children=[self.graph_text],
+            titles=["Define graph with text — chains and defects"],
+            selected_index=0,
+        )
         super().__init__(
             [
                 ipw.HTML(
                     "<h2>General spin graph — custom Hamiltonian</h2><p>Isolated T=0 preview. Choose exact diagonalization for small-system levels and spectra, or DMRG for a ground-state candidate and convergence diagnostics. ED averages all degenerate ground states; DMRG returns one state.</p>"
                 ),
+                self.text_panel,
                 self.editor,
                 self.guide,
                 ipw.HBox(self.example_buttons, layout=ipw.Layout(flex_flow="row wrap")),
@@ -202,6 +211,27 @@ class GraphWorkbench(ipw.VBox):
             ]
         )
         self._solver_changed()
+
+    def load_graph_text(self, source):
+        """Apply a text-defined graph from a notebook; retain H and solver controls."""
+        from .graph_text import parse_graph_text
+
+        parse_graph_text(source)
+        self.graph_text.source.value = source
+        self.graph_text.apply.click()
+
+    def _text_pending_changed(self):
+        if self.graph_text.pending:
+            if self._run is not None:
+                self._cancel_dmrg()
+            self.result = None
+            self.results.clear_output(wait=False)
+            self.status.value = (
+                "Graph text draft is not applied. Apply it or use the current graph before solving."
+            )
+        elif "Graph text draft" in self.status.value:
+            self.status.value = ""
+        self._update_size()
 
     def _load_example(self, name):
         self.expression.value, self.parameters.value = EXAMPLES[name]
@@ -256,10 +286,16 @@ class GraphWorkbench(ipw.VBox):
                 self.size_info.value = f"Full Hilbert dimension: {dimension:,}. DMRG uses an MPS and does not allocate this full matrix. Order and convergence settings affect cost and accuracy."
         except (ValueError, TypeError):
             self.size_info.value = "Review the missing or invalid graph values before solving."
-        self.solve_button.disabled = too_large or self._run is not None
+        pending = hasattr(self, "graph_text") and self.graph_text.pending
+        self.solve_button.disabled = too_large or self._run is not None or pending
+        self.save_model.disabled = self._run is not None or pending
 
     def _export_model(self, button=None):
         try:
+            if self.graph_text.pending:
+                raise ValueError(
+                    "Apply the graph text draft or use the current graph before exporting."
+                )
             from .graph_language import OperatorExpression
 
             compiler = OperatorExpression(
@@ -358,6 +394,9 @@ class GraphWorkbench(ipw.VBox):
     def _solve(self, button=None):
         from .graph_exact import solve_graph
 
+        if self.graph_text.pending:
+            self._text_pending_changed()
+            return
         if self.solver.value == "DMRG":
             self._start_dmrg()
             return
@@ -384,6 +423,8 @@ class GraphWorkbench(ipw.VBox):
         self.editor.upload.disabled = busy
         self.expression.disabled = self.parameters.disabled = self.solver.disabled = busy
         self.import_model.disabled = busy
+        self.graph_text.set_busy(busy)
+        self.save_model.disabled = busy or self.graph_text.pending
         for button in self.example_buttons:
             button.disabled = busy
         self.dmrg_controls.set_busy(busy)
