@@ -46,8 +46,12 @@ def ordering_metrics(order, supports):
 def optimize_order(compiled, current=None, seconds=1.0):
     """Keep the best of BFS/DFS starts and local swaps; never worsen the objective."""
     size = len(compiled["graph"]["site_spins"])
+    return optimize_support_order(size, interaction_supports(compiled), current, seconds)
+
+
+def optimize_support_order(size, supports, current=None, seconds=1.0):
+    """Shared search for physical interaction supports, including Hubbard models."""
     current = validate_order(current if current is not None else list(range(1, size + 1)), size)
-    supports = interaction_supports(compiled)
     adjacency = {i: {} for i in current}
     for sites, weight in supports:
         for index, a in enumerate(sites):

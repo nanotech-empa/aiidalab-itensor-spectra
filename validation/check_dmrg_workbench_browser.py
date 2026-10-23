@@ -223,11 +223,177 @@ def check_no_output_scroll(driver, wait, root, classic):
     )
 
 
+def check_hubbard(driver, wait, root):
+    def button(label):
+        return next(
+            b
+            for b in driver.find_elements(By.CSS_SELECTOR, ".hubbard-workbench button")
+            if b.text.strip() == label
+        )
+
+    def status():
+        return driver.find_element(By.CSS_SELECTOR, ".hubbard-status").text
+
+    def set_text(value):
+        field = driver.find_element(By.CSS_SELECTOR, ".hubbard-text-source textarea")
+        driver.execute_script(
+            "arguments[0].value=arguments[1];arguments[0].dispatchEvent(new Event('input',{bubbles:true}));",
+            field,
+            value,
+        )
+        wait.until(
+            lambda d: (
+                "Draft not applied" in d.find_element(By.CSS_SELECTOR, ".hubbard-workbench").text
+            )
+        )
+
+    def set_number(label, value):
+        item = next(
+            e
+            for e in driver.find_elements(By.CSS_SELECTOR, ".hubbard-workbench .widget-label")
+            if e.text.strip() == label
+        )
+        field = item.find_element(By.XPATH, "..").find_element(By.TAG_NAME, "input")
+        driver.execute_script(
+            "arguments[0].value=arguments[1];arguments[0].dispatchEvent(new Event('input',{bubbles:true}));arguments[0].dispatchEvent(new Event('change',{bubbles:true}));",
+            field,
+            str(value),
+        )
+
+    selector = driver.find_element(By.CSS_SELECTOR, ".model-hamiltonians-selector select")
+    driver.execute_script(
+        "document.querySelector('.jp-CodeCell').classList.add('jp-mod-outputsScrolled')"
+    )
+    Select(selector).select_by_visible_text("Hubbard / extended Hubbard")
+    wait.until(lambda d: len(d.find_elements(By.CSS_SELECTOR, ".hubbard-graph-editor circle")) == 2)
+    button("Solve with ED").click()
+    wait.until(
+        lambda d: (
+            "1000 meV" in status() and d.find_elements(By.CSS_SELECTOR, ".hubbard-workbench img")
+        )
+    )
+    assert "Spin checks identify a singlet" in status()
+    driver.find_element(By.CSS_SELECTOR, ".hubbard-graph-editor [data-action=add]").click()
+    wait.until(lambda d: len(d.find_elements(By.CSS_SELECTOR, ".hubbard-graph-editor circle")) == 3)
+    field = driver.find_element(By.CSS_SELECTOR, ".hb-u")
+    driver.execute_script(
+        "arguments[0].value='5';arguments[0].dispatchEvent(new Event('change'))", field
+    )
+    wait.until(
+        lambda d: (
+            "site 3 U=5"
+            in d.find_element(By.CSS_SELECTOR, ".hubbard-text-source textarea").get_attribute(
+                "value"
+            )
+        )
+    )
+    driver.find_element(By.CSS_SELECTOR, ".hubbard-graph-editor [data-action=connect]").click()
+    driver.find_elements(By.CSS_SELECTOR, ".hubbard-graph-editor circle")[0].click()
+    driver.find_elements(By.CSS_SELECTOR, ".hubbard-graph-editor circle")[2].click()
+    wait.until(
+        lambda d: (
+            "bond 1 3 t=1"
+            in d.find_element(By.CSS_SELECTOR, ".hubbard-text-source textarea").get_attribute(
+                "value"
+            )
+        )
+    )
+    driver.find_element(By.CSS_SELECTOR, ".hubbard-graph-editor [data-action=undo]").click()
+    wait.until(
+        lambda d: (
+            "bond 1 3"
+            not in d.find_element(By.CSS_SELECTOR, ".hubbard-text-source textarea").get_attribute(
+                "value"
+            )
+        )
+    )
+    print(
+        "Browser: Hubbard analytic dimer, drawing edits, text sync, automatic arrangement and Undo passed",
+        flush=True,
+    )
+    preset = next(
+        s
+        for s in driver.find_elements(By.CSS_SELECTOR, ".hubbard-workbench select")
+        if "Phenalenyl dimer" in s.text
+    )
+    Select(preset).select_by_visible_text("Phenalenyl dimer · 0°")
+    button("Load example").click()
+    wait.until(
+        lambda d: len(d.find_elements(By.CSS_SELECTOR, ".hubbard-graph-editor circle")) == 26
+    )
+    wait.until(lambda d: not button("Solve with ED").is_enabled())
+    assert "Try DMRG" in driver.find_element(By.CSS_SELECTOR, ".hubbard-workbench").text
+    solver = next(
+        s
+        for s in driver.find_elements(By.CSS_SELECTOR, ".hubbard-workbench select")
+        if "Exact diagonalization" in s.text
+    )
+    Select(solver).select_by_visible_text("DMRG — ground state")
+    button("Suggest better order").click()
+    wait.until(
+        lambda d: "Proposed order:" in d.find_element(By.CSS_SELECTOR, ".hubbard-workbench").text
+    )
+    button("Apply proposed order").click()
+    button("Use paper order").click()
+    button("Export complete model").click()
+    exported = next(
+        a
+        for a in driver.find_elements(By.CSS_SELECTOR, ".hubbard-workbench a")
+        if a.get_attribute("download") == "hubbard-model.json"
+    )
+    import base64
+
+    payload = json.loads(base64.b64decode(exported.get_attribute("href").split(",")[1]))
+    assert payload["order"] == list(range(1, 27))
+    assert len(payload["model"]["hoppings"]) == 35 and len(payload["model"]["interactions"]) == 31
+    print(
+        "Browser: phenalenyl reference, ED guard, suggest/apply/paper order and complete export passed",
+        flush=True,
+    )
+    set_text("chain 4 t=1 U=4 V=1\nbond 1 3 t=.2 V=.3")
+    button("Apply text to graph").click()
+    wait.until(lambda d: len(d.find_elements(By.CSS_SELECTOR, ".hubbard-graph-editor circle")) == 4)
+    set_number("Max sweeps", 6)
+    set_number("Bond cap", 32)
+    button("Run Hubbard DMRG").click()
+    wait.until(lambda d: button("Stop DMRG").is_enabled())
+    button("Stop DMRG").click()
+    wait.until(lambda d: "Hubbard DMRG stopped" in status())
+    wait.until(lambda d: button("Run Hubbard DMRG").is_enabled())
+    button("Run Hubbard DMRG").click()
+    wait.until(lambda d: "E₀ =" in status() and "DMRG" in status())
+    wait.until(
+        lambda d: any(
+            a.get_attribute("download") == "hubbard-results.json"
+            for a in d.find_elements(By.CSS_SELECTOR, ".hubbard-workbench a")
+        )
+    )
+    assert "Spin checks identify a singlet" in status()
+    assert "provisional" not in status()
+    driver.execute_script(
+        "document.querySelector('.hubbard-status').scrollIntoView({block:'start'})"
+    )
+    driver.save_screenshot(str(root / "hubbard-results.png"))
+    assert driver.execute_script(
+        "const app=document.querySelector('.hubbard-workbench');let n=app;while(n){if(n.matches('.jp-Cell-outputArea,.output_scroll')){const css=getComputedStyle(n);if(css.overflowY!=='visible'||n.clientHeight<n.scrollHeight-2)return false;}n=n.parentElement;}return true"
+    )
+    (root / "visible-text.txt").write_text(driver.find_element(By.TAG_NAME, "body").text)
+    print(
+        "Browser passed: unified Hubbard GUI; real fermionic ED/DMRG, singlet/triplet gap, stop/restart, published preset and ordering controls, complete model/results export, full page height.",
+        flush=True,
+    )
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--firefox", required=True)
     parser.add_argument("--geckodriver", required=True)
+    parser.add_argument(
+        "--hubbard",
+        action="store_true",
+        help="Check the integrated Hubbard module and actual local DMRG",
+    )
     parser.add_argument(
         "--classic", action="store_true", help="Check the classic notebook interface"
     )
@@ -342,7 +508,7 @@ def main():
             "/nbclassic/notebooks/preview.ipynb" if args.classic else "/lab/tree/preview.ipynb"
         )
         driver.get(url + notebook_path + "?token=" + token)
-        wait = WebDriverWait(driver, 90)
+        wait = WebDriverWait(driver, 300 if args.hubbard else 90)
         if args.classic:
             wait.until(
                 lambda d: d.execute_script(
@@ -370,6 +536,12 @@ def main():
                 Keys.CONTROL
             ).perform()
         print("Browser: executed preview notebook", flush=True)
+        if args.hubbard:
+            wait.until(
+                lambda d: d.find_elements(By.CSS_SELECTOR, ".model-hamiltonians-selector select")
+            )
+            check_hubbard(driver, wait, root)
+            return
         if args.no_output_scroll:
             wait.until(
                 lambda d: d.find_elements(By.CSS_SELECTOR, ".model-hamiltonians-selector select")

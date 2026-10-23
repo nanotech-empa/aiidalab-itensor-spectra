@@ -32,4 +32,4 @@ line-length = 100
 target-version = "py312"
 
 [tool.setuptools.package-data]
-aiidalab_itensor_spectra = ["static/*.js"]
+aiidalab_itensor_spectra = ["static/*.js", "static/*.jl"]
