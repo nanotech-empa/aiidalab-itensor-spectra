@@ -122,6 +122,15 @@ graph intact. **Example: L50 + defect** loads the example without solving it.
 The drawing expands vertically to show long chains in folded rows. This layout
 does not change site order or infer extra couplings between adjacent rows.
 
+**Arrange graph** spaces the sites using their connectivity and reduces bonds
+passing through sites. **Arrange when adding bonds** is enabled by default,
+including when applying new connections from text; turn it off to retain a manual
+layout. Imported CDXML/JSON positions are preserved. **Undo** restores the previous
+drawing, including the connection and layout together after adding a bond.
+Arrangement changes only coordinates: S/J values, site labels, solved results
+and MPS order stay unchanged. Coupling labels also avoid sites and other labels
+where space allows. Dense graphs can still have unavoidable crossings.
+
 Start with one `chain N S=... J=...` (optionally `boundary=periodic`) or
 `sites N S=...` for a graph without initial edges. Follow it with `site i S=...`,
 `bond i j J=...` to add/replace an exchange, and `remove i j` to delete one.

@@ -37,12 +37,17 @@ class GraphCanvas(anywidget.AnyWidget):
     value = traitlets.Dict().tag(sync=True)
     selected_site = traitlets.Int(1).tag(sync=True)
     read_only = traitlets.Bool(False).tag(sync=True)
+    auto_arrange = traitlets.Bool(True).tag(sync=True)
+    layout_request = traitlets.Int(0).tag(sync=True)
 
 
 class SpinGraphEditor(ipw.VBox):
     value = traitlets.Dict()
 
     def __init__(self, value=None):
+        self._suppress_arrange = False
+        self._layout_handle = None
+        self._editor_closed = False
         self.canvas = GraphCanvas(value=deepcopy(value if value is not None else DEFAULT_GRAPH))
         self.value = deepcopy(self.canvas.value)
         self._link = traitlets.link((self, "value"), (self.canvas, "value"))
@@ -53,8 +58,73 @@ class SpinGraphEditor(ipw.VBox):
         self.review = ipw.HTML()
         self.value_table = ipw.HTML()
         self.observe(self._review, names="value")
+        self.observe(self._auto_layout, names="value")
+        self.canvas.observe(self._arrange_requested, names="layout_request")
         super().__init__([self.canvas, self.upload, self.review, self.value_table])
         self._review()
+
+    def set_graph(self, graph, *, preserve_layout=False):
+        if preserve_layout and self._layout_handle is not None:
+            self._layout_handle.cancel()
+            self._layout_handle = None
+        self._suppress_arrange = preserve_layout
+        try:
+            self.value = deepcopy(graph)
+        finally:
+            self._suppress_arrange = False
+
+    def _arrange_requested(self, change):
+        self.arrange_graph()
+
+    def arrange_graph(self):
+        from .graph_layout import arrange_graph
+
+        if self.canvas.read_only:
+            return
+        self.set_graph(arrange_graph(self.value), preserve_layout=True)
+
+    def _auto_layout(self, change):
+        if self._suppress_arrange or not self.canvas.auto_arrange or self.canvas.read_only:
+            return
+
+        def endpoints(graph):
+            return {
+                tuple(sorted((edge["i"], edge["j"]))) for edge in graph.get("exchange_edges", [])
+            }
+
+        if endpoints(change["new"]) - endpoints(change["old"]):
+            try:
+                loop = asyncio.get_running_loop()
+            except RuntimeError:
+                self.arrange_graph()
+            else:
+                # A canvas event is still inside traitlets' bidirectional link.
+                # Change coordinates only after that link has finished propagating.
+                if self._layout_handle is not None:
+                    self._layout_handle.cancel()
+                expected = (len(change["new"]["site_spins"]), endpoints(change["new"]))
+
+                def apply_layout():
+                    self._layout_handle = None
+                    current = (len(self.value["site_spins"]), endpoints(self.value))
+                    if not self._editor_closed and self.canvas.auto_arrange and current == expected:
+                        self.arrange_graph()
+
+                self._layout_handle = loop.call_soon(apply_layout)
+
+    def close(self):
+        if getattr(self, "_editor_closed", False):
+            return
+        self._editor_closed = True
+        if getattr(self, "_layout_handle", None) is not None:
+            self._layout_handle.cancel()
+        if hasattr(self, "_link"):
+            self._link.unlink()
+            self.unobserve(self._auto_layout, names="value")
+            self.unobserve(self._review, names="value")
+            self.canvas.unobserve(self._arrange_requested, names="layout_request")
+            self.canvas.close()
+        super().close()
 
     def _uploaded(self, change):
         if not self.upload.value:
@@ -91,7 +161,7 @@ class SpinGraphEditor(ipw.VBox):
                 )
             ):
                 raise ValueError("Invalid drawing positions")
-            self.value = draft
+            self.set_graph(draft, preserve_layout=True)
             self._review()
         except (ValueError, TypeError, KeyError, ZeroDivisionError) as error:
             self.review.value = f'<b style="color:#b42318">Import: {html.escape(str(error))}</b>'
@@ -348,7 +418,7 @@ class GraphWorkbench(ipw.VBox):
 
                 validate_settings(dmrg["settings"])
                 validate_order(dmrg["order"], len(graph["site_spins"]))
-            self.editor.value = graph
+            self.editor.set_graph(graph, preserve_layout=True)
             self.expression.value = compiler.expression
             self.parameters.value = "\n".join(
                 f"{name} = {value!r}" for name, value in parameters.items()
@@ -491,6 +561,8 @@ class GraphWorkbench(ipw.VBox):
     def close(self):
         if getattr(self, "_run", None) is not None:
             self._cancel_dmrg()
+        if hasattr(self, "editor"):
+            self.editor.close()
         super().close()
 
     def _plot(self, change=None):
