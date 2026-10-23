@@ -53,8 +53,57 @@ daemon, or change any existing Code. The production app remains unchanged.
 The canvas supports adding, dragging, selecting and deleting spins, connecting
 arbitrary pairs, editing S and J, undo, and graph JSON export/import. J is in meV;
 positive J is antiferromagnetic in H = Σ J_ij S_i·S_j. Coordinates are presentation
-only; crossing lines do not imply another site. Exported site order is the solver
-order and is preserved explicitly. Automatic ordering optimization is future work.
+only; crossing lines do not imply another site. Site labels are preserved explicitly;
+DMRG has a separate, editable ordering and an ordering heuristic described below.
+
+The **Define graph with text — chains and defects** panel provides a second view
+of the same graph. `model-input-preview.ipynb` is a fresh entry notebook for this
+feature; it leaves an existing user's `graph-preview.ipynb` untouched. For example:
+
+```text
+chain 50 S=1/2 J=1
+site 25 S=1
+bond 24 25 J=0.4
+bond 25 26 J=0.4
+```
+
+This illustrative model has 50 sites, a spin-1 defect at site 25, and weaker
+couplings to its two neighbours. It is not the running production L50 input.
+Click **Apply text to graph** to use the draft. Drawing edits update the text;
+pending drafts are preserved, and solving/exporting is disabled until a draft is
+applied or replaced with **Use current graph**. Invalid text leaves the existing
+graph intact. **Example: L50 + defect** loads the example without solving it.
+The drawing expands vertically to show long chains in folded rows. This layout
+does not change site order or infer extra couplings between adjacent rows.
+
+Start with one `chain N S=... J=...` (optionally `boundary=periodic`) or
+`sites N S=...` for a graph without initial edges. Follow it with `site i S=...`,
+`bond i j J=...` to add/replace an exchange, and `remove i j` to delete one.
+Commands run in order. Site labels start at 1; J is in meV. Fractions, scientific
+notation and `#` comments are accepted; Python and shell commands are not.
+All S/J values must be specified before applying. Imported unknown values appear
+as `?` in the text and must be replaced. The text language is currently for spin
+graphs; the planned Hubbard model will require its own parameters and compiler.
+H and named coefficients remain in their existing fields below the drawing.
+Topology text excludes coordinates; complete-model JSON saves positions as well.
+
+In a notebook, `workbench.load_graph_text(source)` validates and applies graph
+text to the existing workbench, retaining H and the selected solver. For actual
+command-line input, use the same parser to generate a complete-model JSON:
+
+```bash
+PYTHONPATH=/home/jovyan/worktrees/itensor-spin-graph/src:/home/jovyan/worktrees/itensor-spectra-graph \
+python -m aiidalab_itensor_spectra.graph_cli examples/chain50-defect.spin \
+  --solver DMRG --output /tmp/chain50-defect.json
+```
+
+Import the resulting JSON using **Import complete model**. The CLI validates the
+Hamiltonian without building its full matrix and starts no calculation. It uses
+standard output when `--output` is omitted and refuses to overwrite existing
+files. `--expression 'sum_edges(J*dot(i,j)+K*dot(i,j)**2)' --parameters coefficients.txt`
+sets a custom Hamiltonian, using the same safe operator language and coefficient
+file syntax as the GUI. The CLI is also usable after package installation; no
+installation is needed in this isolated preview.
 
 **Solve small graph** uses exact diagonalization at zero temperature, up to 256
 basis states. It includes the full degenerate ground manifold with equal weights

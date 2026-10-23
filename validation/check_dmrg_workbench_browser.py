@@ -21,11 +21,73 @@ from selenium.webdriver.firefox.service import Service
 from selenium.webdriver.support.ui import Select, WebDriverWait
 
 
+def check_graph_text(driver, wait, root):
+    def button(label):
+        return next(
+            b for b in driver.find_elements(By.TAG_NAME, "button") if b.text.strip() == label
+        )
+
+    def source():
+        return driver.find_element(By.CSS_SELECTOR, ".graph-text-source textarea")
+
+    def set_source(value):
+        driver.execute_script(
+            "arguments[0].value=arguments[1];arguments[0].dispatchEvent(new Event('input',{bubbles:true}));",
+            source(),
+            value,
+        )
+        wait.until(lambda d: "Draft not applied" in d.find_element(By.TAG_NAME, "body").text)
+
+    button("Example: L50 + defect").click()
+    wait.until(lambda d: "chain 50" in source().get_attribute("value"))
+    button("Apply text to graph").click()
+    wait.until(
+        lambda d: len(d.find_elements(By.CSS_SELECTOR, ".spin-graph-editor svg circle")) == 50
+    )
+    wait.until(lambda d: "Try DMRG" in d.find_element(By.TAG_NAME, "body").text)
+    assert not button("Solve with ED").is_enabled()
+    assert driver.execute_script(
+        "const s=document.querySelector('.spin-graph-editor svg');return [...s.querySelectorAll('circle')].every(c=>+c.getAttribute('cx')>=26&&+c.getAttribute('cx')<=774&&+c.getAttribute('cy')>=26&&+c.getAttribute('cy')+26<s.viewBox.baseVal.height)"
+    )
+    Select(driver.find_element(By.CSS_SELECTOR, ".sg-site")).select_by_value("24")
+    field = driver.find_element(By.CSS_SELECTOR, ".sg-spin")
+    driver.execute_script(
+        "arguments[0].value='3/2';arguments[0].dispatchEvent(new Event('change'))", field
+    )
+    wait.until(lambda d: "site 25 S=1.5" in source().get_attribute("value"))
+    set_source("chain 3 S=1/2 J=1\nsite 9 S=1")
+    button("Apply text to graph").click()
+    wait.until(lambda d: "Line 2:" in d.find_element(By.TAG_NAME, "body").text)
+    assert len(driver.find_elements(By.CSS_SELECTOR, ".spin-graph-editor svg circle")) == 50
+    button("Use current graph").click()
+    wait.until(lambda d: "chain 50" in source().get_attribute("value"))
+    driver.execute_script("arguments[0].scrollIntoView({block:'start'})", source())
+    driver.save_screenshot(str(root / "text-chain50.png"))
+    set_source("chain 2 S=1/2 J=1")
+    button("Apply text to graph").click()
+    wait.until(
+        lambda d: len(d.find_elements(By.CSS_SELECTOR, ".spin-graph-editor svg circle")) == 2
+    )
+    wait.until(lambda d: button("Solve with ED").is_enabled())
+    button("Solve with ED").click()
+    wait.until(lambda d: "E₀ = -0.75 meV" in d.find_element(By.TAG_NAME, "body").text)
+    (root / "visible-text.txt").write_text(driver.find_element(By.TAG_NAME, "body").text)
+    print(
+        "Browser passed: text → 50-site drawing, visible sites, ED guard, drawing → text, atomic invalid input, draft recovery and analytic dimer solve.",
+        flush=True,
+    )
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--firefox", required=True)
     parser.add_argument("--geckodriver", required=True)
+    parser.add_argument(
+        "--graph-text",
+        action="store_true",
+        help="Check text/drawing synchronization and ED instead of running DMRG",
+    )
     args = parser.parse_args()
     root = args.output.resolve()
     root.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -121,6 +183,9 @@ def main():
         wait.until(
             lambda d: len(d.find_elements(By.CSS_SELECTOR, ".spin-graph-editor svg circle")) == 4
         )
+        if args.graph_text:
+            check_graph_text(driver, wait, root)
+            return
         for _ in range(5):
             driver.find_element(By.CSS_SELECTOR, ".spin-graph-editor [data-action=add]").click()
         wait.until(lambda d: "Try DMRG" in d.find_element(By.TAG_NAME, "body").text)
