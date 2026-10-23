@@ -132,7 +132,7 @@ class DMRGRun:
     """Own only this preview's process, files and lock; never touch AiiDA."""
 
     def __init__(self, compiled, order=None, settings=None, cache_root=None):
-        import aiida_itensor_spin.graphs as graph_module
+        from .model_runtime import resolve_runtime
 
         self.compiled = compiled
         graph = compiled["graph"]
@@ -151,12 +151,8 @@ class DMRGRun:
             raise ValueError(
                 f"Conservative tensor-storage estimate {self.resources['working_storage_estimate_MiB']:.0f} MiB exceeds this local preview's 1024 MiB budget (runtime overhead is additional). Lower the bond cap or use a dedicated runtime for this model."
             )
-        engine = Path(graph_module.__file__).resolve().parents[2] / "remote" / "engine"
+        engine, self.runtime = resolve_runtime()
         script = engine / "general_graph_dmrg.jl"
-        if not script.is_file():
-            raise ValueError(
-                "The general DMRG development engine is unavailable in this kernel. Reopen the isolated preview in a fresh kernel."
-            )
         executable = julia_executable()
         root = (
             Path(cache_root)
@@ -182,7 +178,7 @@ class DMRGRun:
             write_input(self.directory / "input.toml", compiled, self.order, self.settings)
             (self.directory / "model.json").write_text(
                 json.dumps(
-                    {"compiled": compiled, "order": self.order, "settings": self.settings}, indent=2
+                    {"compiled": compiled, "order": self.order, "settings": self.settings, "runtime": self.runtime}, indent=2
                 )
             )
             private_depot = root / "julia-depot"
@@ -260,6 +256,7 @@ class DMRGRun:
                     "parameters": self.compiled["parameters"],
                 },
                 "directory": str(self.directory),
+                "runtime": self.runtime,
                 "dimension": math.prod(
                     round(2 * s) + 1 for s in self.compiled["graph"]["site_spins"]
                 ),

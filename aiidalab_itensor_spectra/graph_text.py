@@ -5,7 +5,7 @@ import re
 from collections import Counter
 from fractions import Fraction
 
-from aiida_itensor_spin.graphs import normalize_spin_graph
+from .graph_schema import normalize_spin_graph
 
 MAX_TEXT = 65536
 MAX_SITES = 128

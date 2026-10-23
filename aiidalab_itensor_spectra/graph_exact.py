@@ -6,9 +6,9 @@ from contextlib import nullcontext
 from math import prod
 
 import numpy as np
-from aiida_itensor_spin.graphs import normalize_spin_graph
 
 from .graph_language import DEFAULT_EXPRESSION, OperatorExpression
+from .graph_schema import normalize_spin_graph
 
 MAX_DIMENSION = 256
 

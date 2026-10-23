@@ -13,12 +13,12 @@ import ipywidgets as ipw
 import matplotlib.pyplot as plt
 import numpy as np
 import traitlets
-from aiida_itensor_spin.graphs import normalize_spin_graph
 from IPython.display import display
 
 from .graph_import import import_cdxml
 from .graph_language import DEFAULT_EXPRESSION, parse_parameters, validate_parameters
 from .graph_language_help import EXAMPLES, OPERATOR_GUIDE
+from .graph_schema import normalize_spin_graph
 
 DEFAULT_GRAPH = {
     "site_spins": [0.5, 0.5, 0.5, 0.5],

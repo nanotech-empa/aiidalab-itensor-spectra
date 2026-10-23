@@ -20,13 +20,13 @@ def get_start_widget(appbase, jupbase):
           display:block;margin:8px 0 5px}}.its-text{{font-size:13px;line-height:1.5;color:#526b7d}}
         </style>
         <div class="its-home">
-          <h1>ITensor spin spectra</h1>
-          <p>Ground-state DMRG and local dynamical spin response with AiiDA.</p>
+          <h1>Model Hamiltonians</h1>
+          <p>Spin Hamiltonians from parameters, text, sketches or imported structures.</p>
           <div class="its-grid">
             <a class="its-card" href="{appbase}/submit.ipynb" target="_blank">
               <span class="its-icon">＋</span><span class="its-title">New simulation</span>
-              <span class="its-text">Choose a Hamiltonian model, set its physical and numerical
-              parameters, and submit the complete restartable WorkChain.</span>
+              <span class="its-text">Choose a chain or general spin graph. Use ED, ground-state
+              DMRG, or the restartable chain DMRG and spectra workflow.</span>
             </a>
             <a class="its-card" href="{appbase}/search.ipynb" target="_blank">
               <span class="its-icon">⌕</span><span class="its-title">Search calculations</span>

@@ -5,11 +5,12 @@ from dataclasses import dataclass
 from typing import Any
 
 from aiida_itensor_spin.contracts import (
-    GRAPH_MODEL_IDENTIFIER,
     GROUND_STATE_DEFAULTS,
     MIXED_MODEL_IDENTIFIER,
     MODEL_IDENTIFIER,
 )
+
+from .graph_schema import GRAPH_MODEL_IDENTIFIER
 
 
 @dataclass(frozen=True)
@@ -254,6 +255,13 @@ MODEL_REGISTRY = {
 }
 
 
+def supports_graph_submission():
+    """App-local models do not imply that the installed workflow accepts graphs."""
+    from aiida_itensor_spin.contracts import REGISTERED_MODELS
+
+    return GRAPH_MODEL_IDENTIFIER in REGISTERED_MODELS
+
+
 def parse_float_list(value: Any, *, label: str) -> list[float]:
     """Parse a finite comma-separated numerical list used by chain inputs."""
     raw = value.split(",") if isinstance(value, str) else value
@@ -294,7 +302,7 @@ def collect_parameters(identifier: str, values: dict[str, Any]) -> dict[str, Any
             value = parse_float_list(value, label=item.label)
         collected[item.key] = value
     if identifier == GRAPH_MODEL_IDENTIFIER:
-        from aiida_itensor_spin.graphs import normalize_spin_graph
+        from .graph_schema import normalize_spin_graph
         graph = normalize_spin_graph(collected.pop("spin_graph"))
         collected.update(graph)
         collected["length"] = len(graph["site_spins"])

@@ -244,7 +244,7 @@ def test_workbench_async_dmrg_launch_progress_and_result(monkeypatch):
 
 
 def test_process_cancellation_timeout_and_exclusive_preview_lock(monkeypatch, tmp_path):
-    from aiidalab_itensor_spectra import graph_dmrg
+    from aiidalab_itensor_spectra import graph_dmrg, model_runtime
 
     popen = subprocess.Popen
     launched = []
@@ -259,6 +259,9 @@ def test_process_cancellation_timeout_and_exclusive_preview_lock(monkeypatch, tm
 
     monkeypatch.setattr(graph_dmrg.subprocess, "Popen", launch)
     monkeypatch.setattr(graph_dmrg, "julia_executable", lambda: sys.executable)
+    monkeypatch.setattr(
+        model_runtime, "resolve_runtime", lambda: (tmp_path, {"source": "test fixture"})
+    )
     compiled = compile_graph(graph([0.5, 0.5]))
     first = graph_dmrg.DMRGRun(compiled, cache_root=tmp_path)
     try:

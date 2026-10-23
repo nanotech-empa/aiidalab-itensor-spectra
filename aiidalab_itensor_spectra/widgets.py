@@ -8,13 +8,15 @@ import ipywidgets as ipw
 import matplotlib.pyplot as plt
 import numpy as np
 from aiida import load_profile, orm
-from aiida_itensor_spin.contracts import GRAPH_MODEL_IDENTIFIER, MIXED_MODEL_IDENTIFIER
+from aiida_itensor_spin.contracts import MIXED_MODEL_IDENTIFIER
 from IPython.display import FileLink, clear_output, display
 
+from .graph_schema import GRAPH_MODEL_IDENTIFIER
 from .models import (
     MODEL_REGISTRY,
     allowed_twice_sz_sectors,
     collect_parameters,
+    supports_graph_submission,
 )
 from .process import (
     build_restart_workchain,
@@ -105,7 +107,8 @@ class SubmissionWidget(ipw.VBox):
         load_profile()
         self.pairs, self.inputs, self.help_widgets = {}, {}, []
         self.model = ipw.Dropdown(
-            options=[(model.label, key) for key, model in MODEL_REGISTRY.items()],
+            options=[(model.label, key) for key, model in MODEL_REGISTRY.items()
+                     if key != GRAPH_MODEL_IDENTIFIER or supports_graph_submission()],
             description="Hamiltonian",
             style={"description_width": "110px"},
             layout=ipw.Layout(width="700px"),
@@ -414,7 +417,8 @@ class SubmissionWidget(ipw.VBox):
     def refresh_codes(self):
         found = find_code_pairs()
         if self.model.value == GRAPH_MODEL_IDENTIFIER:
-            found = [pair for pair in found if orm.load_code(pair.ground_state_uuid).base.extras.get("supports_spin_graph", False)]
+            found = ([pair for pair in found if orm.load_code(pair.ground_state_uuid).base.extras.get("supports_spin_graph", False)]
+                     if supports_graph_submission() else [])
         self.pairs = {pair.key: pair for pair in found}
         self.code_pair.options = [(pair.display_label, pair.key) for pair in found]
         if found:
@@ -1116,9 +1120,8 @@ class ResultsViewer(ipw.VBox):
         self.sites.value = tuple(dict.fromkeys((sites[0], focal_site, sites[-1])))
         self.graph_view.children = ()
         if physics.get("model") == GRAPH_MODEL_IDENTIFIER:
-            from aiida_itensor_spin.graphs import normalize_spin_graph
-
             from .graph_editor import GraphCanvas
+            from .graph_schema import normalize_spin_graph
             canvas = GraphCanvas(value=normalize_spin_graph(physics), read_only=True)
             def select_graph_site(change):
                 if change["new"] in self.sites.options:

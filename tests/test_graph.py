@@ -4,10 +4,10 @@ from datetime import UTC
 
 import numpy as np
 import pytest
-from aiida_itensor_spin.graphs import GRAPH_MODEL_IDENTIFIER
 
 from aiidalab_itensor_spectra.graph_exact import solve_graph
 from aiidalab_itensor_spectra.graph_import import import_cdxml
+from aiidalab_itensor_spectra.graph_schema import GRAPH_MODEL_IDENTIFIER
 from aiidalab_itensor_spectra.models import MODEL_REGISTRY, collect_parameters
 
 
@@ -112,14 +112,18 @@ def test_workbench_solves_without_loading_aiida_profile(monkeypatch):
 
 def test_submission_form_exposes_graph_but_cannot_use_existing_production_codes(monkeypatch):
     from aiidalab_itensor_spectra import widgets
+    from aiidalab_itensor_spectra.models import supports_graph_submission
 
     monkeypatch.setattr(widgets, "load_profile", lambda: None)
     monkeypatch.setattr(widgets, "find_code_pairs", list)
     form = widgets.SubmissionWidget()
-    form.model.value = GRAPH_MODEL_IDENTIFIER
-    assert "spin_graph" in form.inputs
-    assert form.submit_button.disabled
-    assert not form.sectors.disabled
+    if supports_graph_submission():
+        form.model.value = GRAPH_MODEL_IDENTIFIER
+        assert "spin_graph" in form.inputs
+        assert form.submit_button.disabled
+        assert not form.sectors.disabled
+    else:
+        assert GRAPH_MODEL_IDENTIFIER not in [value for _, value in form.model.options]
     form.close()
 
 
