@@ -25,6 +25,13 @@ shortcut. The backend records every explicitly selected sector scan; sectors
 outside max(k_B*T/5, the DMRG energy precision) of the global minimum are shown
 as energy-only results instead of being silently removed.
 
+History follows linked adaptive continuations through their `restart_source_uuid`
+extra: the original row shows **Continuing** while the continuation is active and
+**Recovered** with **Open results** after a successful spectrum is available.
+Recovery matching requires the same ground-state UUID and spectral settings;
+only the execution-policy keys `kernel_threading_mode` and `blas_threads` are
+excluded. The original process retains its own AiiDA state and provenance.
+
 The four entry notebooks are submit.ipynb, search.ipynb, restart.ipynb, and view.ipynb. The restart page exposes the early-stop safety margin and total node-hour ceiling, inventories immutable remote checkpoints through a provenance-recorded CalcJob, recomputes the resource layout from measured progress, and submits an official continuation WorkChain.
 Compatible ground-state/spectral Code pairs are discovered by entry point,
 computer, and matching version suffix; neither localhost nor Daint Code UUIDs
