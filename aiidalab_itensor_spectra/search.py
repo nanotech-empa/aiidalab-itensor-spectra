@@ -14,7 +14,17 @@ PROCESS_LABELS = (
     "SpinSpectraWorkChain",
     "SpinSpectraRestartWorkChain",
 )
-RECOVERY_PROCESS_LABELS = ("SpinSpectraWorkChain", "SpinSpectraRestartWorkChain")
+RECOVERY_PROCESS_LABELS = (
+    "SpinSpectraWorkChain",
+    "SpinSpectraRestartWorkChain",
+    "AdaptiveSpinSpectraWorkChain",
+)
+ACTIVE_RESTART_PROCESS_LABELS = (
+    "SpinSpectraRestartWorkChain",
+    "AdaptiveSpinSpectraWorkChain",
+)
+# Execution policy may change in a continuation; numerical controls stay exact.
+RECOVERY_EXECUTION_PARAMETERS = frozenset({"kernel_threading_mode", "blas_threads"})
 
 
 @dataclass(frozen=True)
@@ -43,9 +53,12 @@ def output_dict(node, label):
 
 def recovery_signature(ground_state, spectral_parameters):
     """Identify a spectral calculation by GS data and normalized spectral inputs."""
-    serialized = json.dumps(
-        spectral_parameters.get_dict(), sort_keys=True, separators=(",", ":")
-    )
+    parameters = {
+        key: value
+        for key, value in spectral_parameters.get_dict().items()
+        if key not in RECOVERY_EXECUTION_PARAMETERS
+    }
+    serialized = json.dumps(parameters, sort_keys=True, separators=(",", ":"))
     return str(ground_state.uuid), serialized
 
 
@@ -78,7 +91,7 @@ def active_restarts_by_source():
     """Return live restart WorkChains keyed by the original source UUID."""
     query = orm.QueryBuilder().append(
         orm.WorkChainNode,
-        filters={"attributes.process_label": "SpinSpectraRestartWorkChain"},
+        filters={"attributes.process_label": {"in": list(ACTIVE_RESTART_PROCESS_LABELS)}},
         project=["*"],
     )
     active = {}
