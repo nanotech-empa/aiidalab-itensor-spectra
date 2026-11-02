@@ -106,7 +106,7 @@ def input_summary_html(parameters, metadata, spectral_parameters):
         f"<div><b>Spins:</b> {html.escape(_series_summary(spins))}</div>"
         f"<div><b>Exchange J:</b> {html.escape(_series_summary(bonds, bonds=True))}</div>"
         "<details style='margin:8px 0'><summary>Every site and nearest-neighbour bond</summary>"
-        "<div style='max-height:340px;overflow:auto'><table class='its-table'><thead><tr>"
+        "<div><table class='its-table'><thead><tr>"
         "<th>Site i</th><th>Spin Sᵢ</th><th>Jᵢ,ᵢ₊₁ (meV)</th></tr></thead><tbody>"
         + table_rows + "</tbody></table></div></details>"
         "<details style='margin:8px 0'><summary>Numerical and other input parameters</summary>"
@@ -115,7 +115,7 @@ def input_summary_html(parameters, metadata, spectral_parameters):
         "<div class='its-help'>The spectral cutoff is an MPS truncation threshold, not "
         "a guaranteed error bound on the final spectrum. Values come from stored inputs.</div>"
         "</details><details><summary>Exact stored input values (JSON)</summary>"
-        f"<pre style='max-height:300px;overflow:auto'>{html.escape(snapshots)}</pre></details>"
+        f"<pre style='white-space:pre-wrap;overflow-wrap:anywhere'>{html.escape(snapshots)}</pre></details>"
     )
 
 
@@ -139,7 +139,7 @@ def task_details_html(rows):
         "<div class='its-help'>Peak bond dimension is the maximum measured over MPS "
         "compressions in that task, not the requested cap. Missing legacy measurements "
         "are shown as not recorded. Discarded weight is not a final-spectrum error bound.</div>"
-        "<div style='max-height:360px;overflow:auto'><table class='its-table'><thead><tr>"
+        "<div><table class='its-table'><thead><tr>"
         "<th>Task</th><th>State</th><th>Site</th><th>Channel</th><th>Time (s)</th>"
         "<th>Peak bond dim.</th><th>Bond cap</th><th>Cap hit?</th><th>Max discarded weight</th>"
         "<th>Cutoff violations</th></tr></thead><tbody>" + "".join(cells) + "</tbody></table></div>"

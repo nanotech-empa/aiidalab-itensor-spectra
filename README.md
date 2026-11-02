@@ -58,8 +58,8 @@ selector now includes the existing impurity/mixed-spin chain workflows and
 CDXML/JSON import, graph text input, a Hamiltonian expression, and local ED/DMRG.
 The chain options retain the existing restartable AiiDA submission path.
 Search, restart and scientific viewers keep their existing entry pages.
-The simulation form and plots expand to their full height; use the page scrollbar
-instead of a nested notebook output scrollbar.
+The simulation, search, restart and results pages expand to their full height;
+use the page scrollbar instead of nested notebook output or results-table scrollbars.
 
 **Edit this chain as text / drawing** expands the current chain's actual S/J
 values into the graph editor. **Use this chain for DMRG + spectra** copies an

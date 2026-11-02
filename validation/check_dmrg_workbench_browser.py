@@ -384,6 +384,80 @@ def check_hubbard(driver, wait, root):
     )
 
 
+def check_page_layout(driver, wait, root, page, classic):
+    """Check canonical app entry points as their output changes, without submitting."""
+    selector = ".itensor-spectra-page, .model-hamiltonians-page"
+    wait.until(lambda d: d.find_elements(By.CSS_SELECTOR, selector))
+    if page == "view":
+        wait.until(lambda d: d.find_elements(By.CSS_SELECTOR, ".itensor-spectra-page img"))
+
+    if classic:
+        driver.execute_script("""
+            const cell = Jupyter.notebook.get_cells().find(c => c.cell_type === 'code');
+            cell.output_area.scroll_state = true;
+            cell.output_area.scroll_area();
+        """)
+    else:
+        driver.execute_script("""
+            document.querySelector('.jp-CodeCell').classList.add('jp-mod-outputsScrolled');
+            document.querySelector('.jp-Cell-outputArea').style.height = '300px';
+        """)
+
+    checks = []
+
+    def expanded(label):
+        measurements = driver.execute_script("""
+            const app = document.querySelector(arguments[0]);
+            const nodes = [...app.querySelectorAll('.output_scroll')];
+            for (let n = app; n; n = n.parentElement) {
+                if (n.matches('.output_scroll, .jp-Cell-outputArea')) nodes.push(n);
+            }
+            return [...new Set(nodes)].map(n => {
+                const css = getComputedStyle(n);
+                return {height:n.clientHeight, content:n.scrollHeight,
+                    overflow:css.overflowY, shadow:css.boxShadow};
+            });
+        """, selector)
+        assert measurements, "No notebook output container found"
+        assert all(
+            m["overflow"] == "visible" and m["height"] >= m["content"] - 2
+            and m["shadow"] == "none" for m in measurements
+        ), measurements
+        checks.append({"view": label, "outputs": measurements})
+
+    expanded("initial")
+    if page == "view":
+        def button(label):
+            element = next(b for b in driver.find_elements(By.TAG_NAME, "button")
+                           if b.text.strip() == label)
+            driver.execute_script("arguments[0].scrollIntoView({block:'center'})", element)
+            return element
+
+        previous = driver.find_element(By.CSS_SELECTOR, ".itensor-spectra-page img").get_attribute("src")
+        button("Selected sites").click()
+        wait.until(lambda d: d.find_element(By.CSS_SELECTOR, ".itensor-spectra-page img").get_attribute("src") != previous)
+        sites = next(s for s in driver.find_elements(By.TAG_NAME, "select")
+                     if s.get_attribute("multiple"))
+        Select(sites).select_by_index(len(Select(sites).options) - 1)
+        expanded("selected sites")
+        button("Task diagnostics").click()
+        wait.until(lambda d: "Max discarded weight" in d.find_element(By.TAG_NAME, "body").text)
+        driver.execute_script("document.querySelectorAll('.itensor-spectra-page details').forEach(d=>d.open=true)")
+        expanded("diagnostics and expanded input tables")
+        assert driver.execute_script("""
+            return [...document.querySelectorAll('.itensor-spectra-page div, .itensor-spectra-page pre')]
+                .filter(n => n.clientHeight && n.scrollHeight > n.clientHeight + 2)
+                .every(n => !['auto','scroll'].includes(getComputedStyle(n).overflowY));
+        """), "A results table still has an inner scrollbar"
+        button("Heatmap").click()
+        expanded("heatmap after diagnostics")
+    driver.execute_script("document.querySelector(arguments[0]).scrollIntoView({block:'start'})",
+                          selector)
+    driver.save_screenshot(str(root / "expanded-page.png"))
+    (root / "layout-checks.json").write_text(json.dumps(checks, indent=2))
+    print(f"Browser passed: canonical {page}.ipynb expands with notebook scrolling enabled.", flush=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, required=True)
@@ -417,6 +491,9 @@ def main():
         action="store_true",
         help="Check text/drawing synchronization and ED instead of running DMRG",
     )
+    parser.add_argument("--page", choices=["submit", "search", "restart", "view"],
+                        help="Validate a tracked app notebook without submitting calculations")
+    parser.add_argument("--results-uuid", help="Completed result UUID for --page view")
     args = parser.parse_args()
     root = args.output.resolve()
     root.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -427,9 +504,13 @@ def main():
         + f"sys.path[:0] = {json.dumps([str(app)] if args.integrated else [str(backend), str(app)])}\n"
         + "from IPython.display import display\n"
     )
-    if args.no_output_scroll:
+    if args.no_output_scroll or args.page:
         startup += 'get_ipython().run_line_magic("matplotlib", "inline")\n'
-    if args.integrated:
+    if args.page:
+        tracked = nbformat.read(app / f"{args.page}.ipynb", as_version=4)
+        startup += f"jupyter_notebook_url = {('?uuid=' + (args.results_uuid or ''))!r}\n"
+        startup += "\n".join(c.source for c in tracked.cells if c.cell_type == "code")
+    elif args.integrated:
         startup += "from aiidalab_itensor_spectra.simulation import SimulationWidget\napplication = SimulationWidget()\ndisplay(application)"
     else:
         startup += "from aiidalab_itensor_spectra.graph_editor import GraphWorkbench\nworkbench = GraphWorkbench()\ndisplay(workbench)"
@@ -536,6 +617,9 @@ def main():
                 Keys.CONTROL
             ).perform()
         print("Browser: executed preview notebook", flush=True)
+        if args.page:
+            check_page_layout(driver, wait, root, args.page, args.classic)
+            return
         if args.hubbard:
             wait.until(
                 lambda d: d.find_elements(By.CSS_SELECTOR, ".model-hamiltonians-selector select")

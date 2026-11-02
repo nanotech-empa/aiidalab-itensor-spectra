@@ -18,6 +18,7 @@ from .models import (
     collect_parameters,
     supports_graph_submission,
 )
+from .notebook_layout import FULL_PAGE_STYLE
 from .process import (
     build_restart_workchain,
     build_workchain,
@@ -35,7 +36,7 @@ from .results import (
 from .search import query_records, recovery_for_node
 from .viewer_details import input_summary_html, task_details_html
 
-STYLE = """
+STYLE = FULL_PAGE_STYLE + """
 <style>
 .its-hero{background:linear-gradient(135deg,#163451,#177d96);color:white;border-radius:12px;
  padding:21px 25px;margin:2px 0 15px;box-shadow:0 7px 22px #17324d22}
@@ -283,6 +284,7 @@ class SubmissionWidget(ipw.VBox):
                 ipw.HBox([self.submit_button, self.status]),
             ]
         )
+        self.add_class("itensor-spectra-page")
 
     def _model_changed(self, _=None):
         model = MODEL_REGISTRY[self.model.value]
@@ -521,6 +523,7 @@ class SearchWidget(ipw.VBox):
                 self.output,
             ]
         )
+        self.add_class("itensor-spectra-page")
         self.refresh()
 
     def refresh(self, _=None):
@@ -720,6 +723,7 @@ class RestartWidget(ipw.VBox):
                 ipw.HBox([self.submit_button, self.status]),
             ]
         )
+        self.add_class("itensor-spectra-page")
         self._source_changed()
 
     def _source_changed(self, _=None):
@@ -875,6 +879,7 @@ class ResultsViewer(ipw.VBox):
                 self.diagnostics_box,
             ]
         )
+        self.add_class("itensor-spectra-page")
         if self.calculation.options:
             self.load()
 
