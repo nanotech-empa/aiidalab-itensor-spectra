@@ -15,3 +15,8 @@ adapted from code by Gonçalo Catarina (@GCatarina).
 The three entry notebooks are submit.ipynb, search.ipynb, and view.ipynb. The app discovers
 compatible ground-state/spectral Code pairs by entry point, computer, and matching version
 suffix. It does not hard-code localhost or Daint Code UUIDs.
+
+## Manual qualification
+
+See [the bounded localhost GUI guide](docs/testing/localhost.md), including its
+explicit backend/runtime admission and known persistence/duplicate limits.
