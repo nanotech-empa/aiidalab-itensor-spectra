@@ -1,0 +1,8 @@
+# U, t, V and epsilon are in eV. Each bond is counted once.
+chain 6 t=1 U=4 V=1
+electrons 6
+Sz 0
+site 3 U=5 epsilon=0.2
+bond 2 3 t=0.5
+bond 3 4 t=0.5
+bond 1 4 t=0.1
