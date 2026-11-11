@@ -1,8 +1,9 @@
 # Model Hamiltonians
 
-A compact AiiDAlab application for the validated aiida-itensor-spin
-WorkChains. Scientific CalcJobs, parsers, Julia code, checkpointing, and restart
-logic remain in the backend package.
+An AiiDAlab application for spin and Hubbard Hamiltonians. Restartable chain
+spectra use the paired aiida-itensor-spin backend; general-spin and Hubbard
+workbenches provide bounded local ED and Julia DMRG. Scientific CalcJobs, parsers,
+checkpointing and workflow restart logic remain in the backend package.
 
 The interface provides:
 
@@ -50,11 +51,13 @@ The spin-chain code is adapted from work by Gonçalo Catarina
 
 See [the local GUI guide](docs/testing/localhost.md), including its exact
 source/runtime admission and feature-specific scientific checks.
+
 ## Unified model setup
 
-Open the app's normal **New simulation** page (`submit.ipynb`). Its **Spin model**
+Open the app's normal **New simulation** page (`submit.ipynb`). Its **Model**
 selector now includes the existing impurity/mixed-spin chain workflows and
-**General spin graph / custom Hamiltonian**. The latter provides drawing,
+**General spin graph / custom Hamiltonian** and **Hubbard / extended Hubbard**.
+The general-spin workbench provides drawing,
 CDXML/JSON import, graph text input, a Hamiltonian expression, and local ED/DMRG.
 The chain options retain the existing restartable AiiDA submission path.
 Search, restart and scientific viewers keep their existing entry pages.
@@ -93,11 +96,11 @@ configured runtime that fails validation is never replaced silently. Without
 configuration, a backend development checkout containing the general engine can
 still be used. The local limits and convergence qualifications below still apply.
 
-The initial live integration deliberately preserves the installed AiiDA backend,
-daemon, Python dependencies and all existing remote Codes while L50 continues.
-The original graph notebooks remain development examples; normal use starts in
-the app. Hubbard support will be added as another model module after its physics
-and fermionic implementation are validated.
+The initial development preview preserved the then-installed backend and research
+jobs. The complete candidate now pairs the maintained app and backend sources;
+installation and manual qualification record their exact revisions and runtime.
+Historical research is never resumed by opening the editor. The original graph
+notebooks remain development examples; normal use starts in the app.
 
 ## Hubbard / extended Hubbard
 
@@ -198,8 +201,8 @@ Start with one `chain N S=... J=...` (optionally `boundary=periodic`) or
 Commands run in order. Site labels start at 1; J is in meV. Fractions, scientific
 notation and `#` comments are accepted; Python and shell commands are not.
 All S/J values must be specified before applying. Imported unknown values appear
-as `?` in the text and must be replaced. The text language is currently for spin
-graphs; the planned Hubbard model will require its own parameters and compiler.
+as `?` in the text and must be replaced. This text language is for spin graphs. Hubbard input has its own parameters
+and fermionic compiler in the separate model workbench described above.
 H and named coefficients remain in their existing fields below the drawing.
 Topology text excludes coordinates; complete-model JSON saves positions as well.
 
@@ -208,7 +211,6 @@ text to the existing workbench, retaining H and the selected solver. For actual
 command-line input, use the same parser to generate a complete-model JSON:
 
 ```bash
-PYTHONPATH=/home/jovyan/worktrees/itensor-spin-graph/src:/home/jovyan/worktrees/itensor-spectra-graph \
 python -m aiidalab_itensor_spectra.graph_cli examples/chain50-defect.spin \
   --solver DMRG --output /tmp/chain50-defect.json
 ```

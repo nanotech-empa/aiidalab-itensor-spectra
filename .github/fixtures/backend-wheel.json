@@ -1,0 +1,15 @@
+{
+  "purpose": "Exact canonical backend distribution for private cross-repository app CI only. No separate implementation or runtime pin.",
+  "repository": "https://github.com/nanotech-empa/aiida-itensor-spin",
+  "commit": "2379fc021b91561b228f1a55ff9e851c503c8e2b",
+  "wheel": "aiida_itensor_spin-0.4.3.dev0-py3-none-any.whl",
+  "sha256": "ce7215d40b350c781a19af7244f5f4bca37f00d9b6d57dcf94a4fec86a9cf105",
+  "python_source_files": {
+    "aiida_itensor_spin/__init__.py": "5b98bf3c597ef753a25cd71a9b3a75335be117eca028f51151f9f440f18ae695",
+    "aiida_itensor_spin/calculations.py": "e9197382a84b93e879f68d2101ab22327f3fa1d5a1d559990259d3d6c30dc1ca",
+    "aiida_itensor_spin/contracts.py": "2da1b2e90cf68014ea1d6097d708f1f445b33d58c050e8fe2641817cb836150c",
+    "aiida_itensor_spin/graphs.py": "d291f3633d5e6754e5064cb99e5de71d68785c023cc983dc8792e1721521cc2f",
+    "aiida_itensor_spin/parsers.py": "ec6784e1d4c057f537eeefad75c5de70ca4893e62db6c977324f0034bbc642ae",
+    "aiida_itensor_spin/workflows.py": "cbf9b163ed79324facb31dc660206183694571f1bacd385c6a2f4588fbc88ff0"
+  }
+}
