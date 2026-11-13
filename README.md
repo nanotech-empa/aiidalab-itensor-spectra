@@ -329,3 +329,24 @@ temporary compatibility window while L50 completes. It does not lower the modern
 support targets. This is not modern-platform qualification:
 release validation still needs AiiDA >=2.9.2 and AiiDAlab >=26.9.0, a graph-capable
 runtime deployment, and submission through the actual app/daemon on that stack.
+
+## Software attribution and scientific acknowledgements
+
+Please credit [aiidalab-itensor-spectra](https://github.com/nanotech-empa/aiidalab-itensor-spectra) and its
+[contributors](https://github.com/nanotech-empa/aiidalab-itensor-spectra/graphs/contributors),
+and identify the release or immutable commit used. Existing author,
+contributor and funding acknowledgements remain authoritative.
+
+This revision has no top-level licence file. Preserve existing source
+notices and confirm applicable reuse terms with the maintainers; this
+citation guidance does not supply a licence.
+
+For research using this app, acknowledge the [AiiDA team](https://github.com/nanotech-empa/.github/blob/main/CITATION_GUIDANCE.md#aiida)
+and [AiiDAlab team](https://github.com/nanotech-empa/.github/blob/main/CITATION_GUIDANCE.md#aiidalab), and cite the three AiiDA papers
+and both AiiDAlab platform papers listed in that guide.
+
+Preserve the existing credit to Gonçalo Catarina and cite the aiida-itensor-spin backend separately. Also follow the citation instructions for the ITensor libraries and scientific methods used by that backend.
+
+The [shared credit guide](https://github.com/nanotech-empa/.github/blob/main/CITATION_GUIDANCE.md) keeps software attribution, licence
+compliance and scientific citation requests separate. Scientific citation
+requests are not additional MIT licence conditions.
