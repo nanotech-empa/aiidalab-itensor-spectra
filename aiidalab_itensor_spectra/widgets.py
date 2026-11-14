@@ -2,14 +2,14 @@
 
 import html
 import os
-from pathlib import Path
+from base64 import b64encode
 
 import ipywidgets as ipw
 import matplotlib.pyplot as plt
 import numpy as np
 from aiida import load_profile, orm
 from aiida_itensor_spin.contracts import MIXED_MODEL_IDENTIFIER
-from IPython.display import FileLink, clear_output, display
+from IPython.display import HTML, clear_output, display
 
 from .graph_schema import GRAPH_MODEL_IDENTIFIER
 from .models import (
@@ -1237,16 +1237,17 @@ class ResultsViewer(ipw.VBox):
     def downloads(self, _):
         if self.node_uuid is None:
             return
-        target = Path("/home/jovyan/exports/itensor-spin") / self.node_uuid
-        target.mkdir(parents=True, exist_ok=True)
         prefix = "" if self.sector.value == "__single__" else f"{self.sector.value}_"
         links = []
         for source_uuid in self.output_uuids.values():
             source = orm.load_node(source_uuid)
-            destination = target / f"{prefix}{source.filename}"
-            with source.open(mode="rb") as src, destination.open("wb") as dst:
-                dst.write(src.read())
-            links.append(FileLink(destination))
+            filename = html.escape(f"{prefix}{source.filename}", quote=True)
+            with source.open(mode="rb") as handle:
+                payload = b64encode(handle.read()).decode("ascii")
+            links.append(HTML(
+                f'<a download="{filename}" href="data:text/plain;base64,{payload}">'
+                f'Download {filename}</a>'
+            ))
         with self.download_output:
             clear_output(wait=True)
             for link in links:
