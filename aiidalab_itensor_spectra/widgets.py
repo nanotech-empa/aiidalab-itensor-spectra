@@ -883,7 +883,12 @@ class ResultsViewer(ipw.VBox):
         if self.calculation.options:
             self.load()
 
+    def _clear_downloads(self):
+        self.output_uuids = {}
+        self.download_output.clear_output(wait=False)
+
     def load(self, _=None):
+        self._clear_downloads()
         if not self.calculation.value:
             self.summary.value = "<div class='its-note'>No completed result is available.</div>"
             return
@@ -962,6 +967,7 @@ class ResultsViewer(ipw.VBox):
             self._load_selected_sector()
 
     def _load_selected_sector(self):
+        self._clear_downloads()
         if self.node_uuid is None or self.sector.value is None:
             return
         node = orm.load_node(self.node_uuid)

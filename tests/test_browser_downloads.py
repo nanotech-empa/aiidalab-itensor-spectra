@@ -55,3 +55,24 @@ def test_no_selected_source_does_not_offer_downloads(monkeypatch):
     monkeypatch.setattr(widgets.orm, "load_node", lambda uuid: pytest.fail("No source"))
     viewer = SimpleNamespace(node_uuid=None)
     widgets.ResultsViewer.downloads(viewer, None)
+
+
+@pytest.mark.parametrize("callback", ["load", "_load_selected_sector"])
+@pytest.mark.parametrize("previous_result", ["impurity-result", "mixed-sector-result"])
+def test_reloading_or_changing_sector_discards_previous_downloads(callback, previous_result):
+    from types import MethodType
+    from unittest.mock import Mock
+
+    viewer = SimpleNamespace(
+        node_uuid="previous-source", calculation=SimpleNamespace(value=None),
+        sector=SimpleNamespace(value=None), summary=SimpleNamespace(value=""),
+        output_uuids={"spectrum": previous_result}, download_output=Mock(),
+    )
+    # Exercise the actual callbacks on both old and corrected implementations.
+    clear = getattr(widgets.ResultsViewer, "_clear_downloads", lambda self: None)
+    viewer._clear_downloads = MethodType(clear, viewer)
+
+    getattr(widgets.ResultsViewer, callback)(viewer)
+
+    assert viewer.output_uuids == {}
+    viewer.download_output.clear_output.assert_called_once_with(wait=False)
