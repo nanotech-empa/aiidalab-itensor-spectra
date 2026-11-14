@@ -31,11 +31,14 @@ Run one native job at a time, including local Julia subprocesses and ORCA,
 CP2K/QE, render or helper jobs. Use one CPU thread for these tiny Model cases.
 For AiiDA forms explicitly set **GS threads = 1**, **Nodes/sector = 1**, **Total
 nodes = 1**, **Parallel sectors = 1**, **Procs/node = 1**, **Threads/proc = 1**,
-**Walltime (h) = 0.1666666667** (verify native 600 s), **Stop early (h) = 0.02**,
+**Walltime (h) = 0.3333333333** (verify native 1200 s), **Stop early (h) = 0.02**,
 **Partition = local**, **Max segments = 1**, **Node-hours cap = 0.5**,
 **Failure limit = 0**, **Stall limit = 1**, **Checkpoint every = 10**. Restart
 forms use **Max nodes / Max procs/node / Max threads/proc** with the same limits.
-Inspect the effective stop interval; do not leave the multi-hour defaults.
+Inspect the effective stop interval: 1200 − 72 = 1128 s. The spectral
+checkpoint predictor reserves at least 600 s after timing a recurrence
+iteration. A 600 s walltime with a 72 s margin cannot complete that recurrence;
+use the budget above rather than weakening the checkpoint policy.
 For local graph/Hubbard DMRG use **Budget (s) = 600**, at most 12 sweeps and
 bond cap 32 initially. Tensor-storage estimates do not bound peak resident RAM.
 
