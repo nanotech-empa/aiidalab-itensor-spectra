@@ -199,7 +199,9 @@ def paused_process(node):
     """Return the paused process governing a live calculation, if any."""
     candidates = [node, *node.called_descendants]
     for candidate in reversed(candidates):
-        if bool(candidate.base.attributes.get("paused", False)):
+        if not getattr(candidate, "is_terminated", False) and bool(
+            candidate.base.attributes.get("paused", False)
+        ):
             return candidate
     return None
 
@@ -230,7 +232,7 @@ def record_from_node(node, recoveries=None, active_restarts=None):
     model = MODEL_REGISTRY.get(identifier)
     recovery = recovery_for_node(node, recoveries)
     active = (active_restarts or {}).get(str(node.uuid))
-    paused = paused_process(active) if active is not None else None
+    paused = paused_process(active if active is not None else node)
     if node.process_label == "SpinSectorEnsembleWorkChain":
         sectors = tuple(node.inputs.requested_sectors.get_list())
         has_results = (

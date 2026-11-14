@@ -56,6 +56,7 @@ def test_incomplete_parent_with_remote_state_is_restartable():
     node = SimpleNamespace(
         process_label="SpinChainWorkChain",
         is_finished_ok=False,
+        is_terminated=True,
         outputs=Namespace(
             ground_state=object(),
             ground_state_metadata=object(),
