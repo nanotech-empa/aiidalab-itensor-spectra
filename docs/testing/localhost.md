@@ -257,6 +257,12 @@ execution limits. Set frequency 1 meV, below the 1.5 meV global bandwidth.
 1. Open canonical `restart.ipynb`; select only a new campaign chain, not historical
    paused research. Inspect source/target compatibility, inventory, checkpoint
    identity and unchanged science before **Inventory and continue**.
+   Search must show a paused child on the original parent, including its control
+   identifier. Before a separate continuation, stop that calculation through
+   supported AiiDA controls and wait for parent and children to terminate. If the
+   parent stopped before publishing its final folder, the app can resolve its
+   latest validated finished spectral segment with the same ground state and
+   scientific inputs. Inventory reads that preserved folder; it never edits it.
 2. Explicitly replace multi-hour/multi-node defaults with the admission limits.
    Inspect max bond/cutoff override help. A changed cutoff/cap must have explicit
    provenance and interpretation; it is not merely an execution-layout change.

@@ -14,6 +14,7 @@ from aiida_itensor_spin.contracts import (
     normalize_layout,
     normalize_parameters,
     normalize_resource_limits,
+    validate_segment_status,
 )
 
 from . import APP_IDENTIFIER, __version__
@@ -195,8 +196,45 @@ def submit_workchain(builder, model):
     return node
 
 
+def _preserved_segment_folder(node, ground_state, metadata, spectral_parameters):
+    """Find validated state in a stopped parent's actual provenance descendants."""
+    descendants = list(node.called_descendants)
+    if any(not child.is_terminated for child in descendants):
+        raise ValueError("Stop the calculation's remaining child processes before continuing separately")
+    candidates = []
+    original = spectral_parameters.get_dict()
+    total_tasks = metadata.get_dict().get("total_tasks")
+    for child in descendants:
+        if (
+            not isinstance(child, orm.CalcJobNode)
+            or child.process_type != "aiida.calculations:itensor_spin.spectral_segment"
+            or not child.is_finished_ok
+        ):
+            continue
+        try:
+            if child.inputs.ground_state.uuid != ground_state.uuid:
+                continue
+            parameters = child.inputs.resource_plan.get_dict()["parameters"]
+            if any(parameters.get(key) != value for key, value in original.items()):
+                continue
+            status = validate_segment_status(child.outputs.segment_status.get_dict(), parameters)
+            if status["total_tasks"] != total_tasks:
+                continue
+            folder = child.outputs.remote_folder
+            if not isinstance(folder, orm.RemoteData):
+                continue
+            candidates.append((int(status.get("segment_index", 0)), child.ctime, child.pk, folder))
+        except (AttributeError, KeyError, TypeError, ValueError):
+            continue
+    if not candidates:
+        raise ValueError("Calculation has no validated preserved spectral RemoteData")
+    return max(candidates, key=lambda item: item[:3])[3]
+
+
 def restart_source_nodes(node):
     """Resolve supported immutable inputs for a spectral continuation."""
+    if not node.is_terminated:
+        raise ValueError("Stop this calculation before starting a separate continuation")
     if node.process_label in {"SpinSpectraWorkChain", "SpinSpectraRestartWorkChain"}:
         ground_state = node.inputs.ground_state
         ground_state_metadata = node.inputs.ground_state_metadata
@@ -209,8 +247,10 @@ def restart_source_nodes(node):
         raise ValueError(f"{node.process_label} does not support spectral continuation")
     try:
         restart_folder = node.outputs.final_remote_folder
-    except (AttributeError, KeyError) as exception:
-        raise ValueError("Calculation has no preserved spectral RemoteData") from exception
+    except (AttributeError, KeyError):
+        restart_folder = _preserved_segment_folder(
+            node, ground_state, ground_state_metadata, spectral_parameters
+        )
     return {
         "ground_state": ground_state,
         "ground_state_metadata": ground_state_metadata,
