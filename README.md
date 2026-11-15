@@ -350,3 +350,19 @@ Preserve the existing credit to Gonçalo Catarina and cite the aiida-itensor-spi
 The [shared credit guide](https://github.com/nanotech-empa/.github/blob/main/CITATION_GUIDANCE.md) keeps software attribution, licence
 compliance and scientific citation requests separate. Scientific citation
 requests are not additional MIT licence conditions.
+
+## Export to openBIS
+
+Use **Prepare openBIS export** after solving the current model (or, in the
+AiiDA results viewer, loading its completed result). This opens the common
+openBIS review form for collection, concepts, previews and provenance; only its
+explicit export action publishes. Install the companion aiidalab-openbis
+version with model-result support and configure the ELN connection first.
+
+Local solutions are recorded as immutable AiiDA snapshots of existing results;
+the recording does not claim to execute the solver. Identical results reuse
+their UUID. Arrays, diagnostics and units are preserved, while external
+checkpoint directories remain references. No missing orbitals, checkpoints or
+scientific results are computed or retrieved during export.
+
+See the [shared result mappings](https://github.com/nanotech-empa/aiidalab-openbis/blob/master/docs/simulation_object_types.md#stored-model-and-additional-orca-results).
