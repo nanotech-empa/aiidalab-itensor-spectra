@@ -95,6 +95,10 @@ class SimulationWidget(ipw.VBox):
         )
         self.add_class("model-hamiltonians-page")
         self._select()
+        from .assistant import create_panel
+
+        self.assistant_panel = create_panel(self)
+        self.children = (*self.children, self.assistant_panel)
 
     def _chain_view(self):
         if "chain" not in self.views:
@@ -170,6 +174,8 @@ class SimulationWidget(ipw.VBox):
         if getattr(self, "_closed", False):
             return
         self._closed = True
+        if getattr(self, "assistant_panel", None) is not None:
+            self.assistant_panel.close()
         if hasattr(self, "model"):
             self.model.unobserve(self._select, names="value")
         for view in getattr(self, "views", {}).values():

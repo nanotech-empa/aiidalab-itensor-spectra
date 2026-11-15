@@ -172,6 +172,14 @@ class HubbardWorkbench(ipw.VBox):
             FULL_PAGE_STYLE
             + "<h2>Hubbard / extended Hubbard</h2><p>Ground states, spin and charge correlations, natural occupations and optional singlet–triplet comparison. Define labeled orbitals by text, drawing or carbon CDXML. Energies are in eV; gaps are also reported in meV. This module runs locally and is pending physics review.</p>"
         )
+        from .openbis import OpenbisExportPanel, snapshot_arguments
+
+        self.openbis_export = OpenbisExportPanel(
+            lambda: snapshot_arguments(
+                "hubbard",
+                self.results_by_sector if self.result is not None and not self.pending else [],
+            )
+        )
         super().__init__(
             [
                 title,
@@ -217,6 +225,7 @@ class HubbardWorkbench(ipw.VBox):
                 ipw.HBox([self.solve_button, self.stop_button]),
                 self.status,
                 self.results,
+                self.openbis_export,
             ]
         )
         self.add_class("model-hamiltonians-page")

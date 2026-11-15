@@ -253,6 +253,11 @@ class GraphWorkbench(ipw.VBox):
         from .graph_text_ui import GraphTextControls
 
         self.graph_text = GraphTextControls(self.editor, self._text_pending_changed)
+        from .openbis import OpenbisExportPanel, snapshot_arguments
+
+        self.openbis_export = OpenbisExportPanel(
+            lambda: snapshot_arguments("spin_graph", [self.result])
+        )
         self.text_panel = ipw.Accordion(
             children=[self.graph_text],
             titles=["Define graph with text — chains and defects"],
@@ -282,6 +287,7 @@ class GraphWorkbench(ipw.VBox):
                 self.status,
                 self.site,
                 self.results,
+                self.openbis_export,
             ]
         )
         self.add_class("model-hamiltonians-page")

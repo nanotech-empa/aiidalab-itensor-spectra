@@ -108,3 +108,29 @@ def test_regular_submission_notebook_uses_unified_app_without_path_overrides():
     )
     assert "SimulationWidget()" in code
     assert "sys.path" not in code and "worktrees" not in code
+
+
+def test_assistant_follows_model_switches_and_never_submits(monkeypatch):
+    from aiidalab_itensor_spectra import widgets
+    from aiidalab_itensor_spectra.assistant import make_adapter
+    from aiidalab_itensor_spectra.hubbard import MODEL_IDENTIFIER as HUBBARD
+    from aiidalab_ai_assistant.tools import ToolRegistry
+    monkeypatch.setattr(widgets, 'load_profile', lambda: None)
+    monkeypatch.setattr(widgets, 'find_code_pairs', list)
+    app=SimulationWidget()
+    try:
+        adapter=make_adapter(app)
+        registry=ToolRegistry()
+        adapter.register(registry)
+        revision=adapter.context()['revision']
+        adapter.update(revision, {'model':HUBBARD})
+        with pytest.raises(ValueError,match='changed'):
+            adapter.update(revision, {'electrons':4})
+        adapter.update(adapter.context()['revision'], {'electrons':4})
+        assert app.views['hubbard'].electrons.value==4
+        assert app.views['hubbard'].result is None
+        assert registry.tools['app_execute_action'].action
+        assert not registry.pending  # Editing never requests or executes a solver.
+        assert 'model_text' in adapter.context()['context']
+    finally:
+        app.close()

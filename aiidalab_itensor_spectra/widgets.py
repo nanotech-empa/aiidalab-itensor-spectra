@@ -270,6 +270,7 @@ class SubmissionWidget(ipw.VBox):
         )
         self.submit_button.on_click(self._submit)
         self.status = ipw.HTML()
+        self.submitted_process_uuid = None
         self._model_changed()
         self.refresh_codes()
         super().__init__(
@@ -453,6 +454,7 @@ class SubmissionWidget(ipw.VBox):
 
     def _submit(self, _):
         self.submit_button.disabled = True
+        self.submitted_process_uuid = None
         self.status.value = "<span class='its-warn'>Validating…</span>"
         try:
             parameters = collect_parameters(
@@ -475,6 +477,7 @@ class SubmissionWidget(ipw.VBox):
         except Exception as exc:  # noqa: BLE001 -- notebook boundary shows backend errors
             self.status.value = f"<span class='its-error'>{html.escape(str(exc))}</span>"
         else:
+            self.submitted_process_uuid = str(node.uuid)
             self.status.value = (
                 f"<span class='its-ok'>Submitted {html.escape(node.label)} "
                 f"(UUID {str(node.uuid)[:8]}…). "
@@ -862,6 +865,9 @@ class ResultsViewer(ipw.VBox):
         self.diagnostics = ipw.HTML()
         self.diagnostics_box = ipw.Accordion(children=[self.diagnostics], selected_index=None)
         self.diagnostics_box.set_title(0, "Diagnostics")
+        from .openbis import OpenbisExportPanel
+
+        self.openbis_export = OpenbisExportPanel(lambda: self.result_node_uuid)
         super().__init__(
             [
                 hero(
@@ -877,6 +883,7 @@ class ResultsViewer(ipw.VBox):
                 self.task_details,
                 ipw.HBox([self.download_button, self.download_output]),
                 self.diagnostics_box,
+                self.openbis_export,
             ]
         )
         self.add_class("itensor-spectra-page")
