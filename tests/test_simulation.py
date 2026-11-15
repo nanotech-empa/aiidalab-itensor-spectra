@@ -114,7 +114,7 @@ def test_assistant_follows_model_switches_and_never_submits(monkeypatch):
     from aiidalab_itensor_spectra import widgets
     from aiidalab_itensor_spectra.assistant import make_adapter
     from aiidalab_itensor_spectra.hubbard import MODEL_IDENTIFIER as HUBBARD
-    from aiidalab_ai_assistant.tools import ToolRegistry
+    ToolRegistry = pytest.importorskip("aiidalab_ai_assistant.tools").ToolRegistry
     monkeypatch.setattr(widgets, 'load_profile', lambda: None)
     monkeypatch.setattr(widgets, 'find_code_pairs', list)
     app=SimulationWidget()

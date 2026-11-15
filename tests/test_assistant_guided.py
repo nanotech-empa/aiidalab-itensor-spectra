@@ -9,7 +9,7 @@ from aiidalab_itensor_spectra.simulation import SimulationWidget
 
 @pytest.fixture
 def gui(monkeypatch):
-    from aiidalab_ai_assistant.tools import ToolRegistry
+    ToolRegistry = pytest.importorskip("aiidalab_ai_assistant.tools").ToolRegistry
 
     monkeypatch.setattr(widgets, "load_profile", lambda: None)
     monkeypatch.setattr(widgets, "find_code_pairs", list)
