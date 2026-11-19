@@ -82,10 +82,15 @@ class OpenbisExportPanel(ipw.VBox):
             self.status.value = "Install the openBIS app with model export support to use this action."
             self.prepare.disabled = False
 
-    def _record_and_review(self):
+    def clear_result(self):
+        self.source_uuid = None
+        self.status.value = ""
         for child in self.body.children:
             child.close()
         self.body.children = ()
+
+    def _record_and_review(self):
+        self.clear_result()
         try:
             from aiida_openbis.export import make_export_widget
 
