@@ -150,15 +150,10 @@ python -m aiidalab_itensor_spectra.hubbard_cli model.hubbard --output model.json
 python -m aiidalab_itensor_spectra.hubbard_cli --preset phena0 --output phena.json
 ```
 
-## General spin graph development preview
+## General spin graph
 
-Open `graph-preview.ipynb` in a **fresh kernel** and run its cells. It imports the
-separate graph development checkouts through that kernel's Python path. It does
-not install packages, load an AiiDA profile, submit calculations, restart the
-daemon, or change any existing Code. Ordinary use now starts in the integrated app.
-
-The same workbench is now also available from the normal app. The optional
-development notebooks do not replace the ordinary New simulation page.
+Open **New simulation** and select **General spin graph / custom Hamiltonian** from
+the Model menu to open the graph workbench.
 
 The canvas supports adding, dragging, selecting and deleting spins, connecting
 arbitrary pairs, editing S and J, undo, and graph JSON export/import. J is in meV;
@@ -167,8 +162,7 @@ only; crossing lines do not imply another site. Site labels are preserved explic
 DMRG has a separate, editable ordering and an ordering heuristic described below.
 
 The **Define graph with text — chains and defects** panel provides a second view
-of the same graph. `model-input-preview.ipynb` is a fresh entry notebook for this
-feature; it leaves an existing user's `graph-preview.ipynb` untouched. For example:
+of the same graph. For example:
 
 ```text
 chain 50 S=1/2 J=1
