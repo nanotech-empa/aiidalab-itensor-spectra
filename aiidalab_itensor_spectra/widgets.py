@@ -827,7 +827,6 @@ class ResultsViewer(ipw.VBox):
         self.output_uuids = {}
         self.ensemble_summary = None
         self.recovery_note = ""
-        self._loading = False
         completed = [record for record in query_records() if record.has_results]
         self.calculation = ipw.Dropdown(
             description="Calculation",
@@ -867,7 +866,10 @@ class ResultsViewer(ipw.VBox):
         self.diagnostics_box.set_title(0, "Diagnostics")
         from .openbis import OpenbisExportPanel
 
-        self.openbis_export = OpenbisExportPanel(lambda: self.result_node_uuid)
+        self.openbis_export = OpenbisExportPanel(
+            lambda: self.result_node_uuid if self.output_uuids else None
+        )
+        self.openbis_export.prepare.disabled = self.download_button.disabled = True
         super().__init__(
             [
                 hero(
@@ -890,12 +892,28 @@ class ResultsViewer(ipw.VBox):
         if self.calculation.options:
             self.load()
 
-    def _clear_downloads(self):
+    def _clear_result(self):
+        self.spectra = {}
+        self.timings = []
+        self.state.options = ()
+        self.sites.options = ()
+        self.graph_view.children = ()
+        self.summary.value = self.input_summary.value = self.task_details.value = ""
+        self.task_details.layout.display = "none"
+        self.plot_output.clear_output(wait=False)
+        self.openbis_export.clear_result()
+        self.openbis_export.prepare.disabled = self.download_button.disabled = True
         self.output_uuids = {}
         self.download_output.clear_output(wait=False)
 
     def load(self, _=None):
-        self._clear_downloads()
+        previous = self.sector.value
+        self.node_uuid = self.result_node_uuid = None
+        self.sector.options = ()
+        self.sector.disabled = True
+        self.ensemble_summary = None
+        self.recovery_note = self.diagnostics.value = ""
+        self._clear_result()
         if not self.calculation.value:
             self.summary.value = "<div class='its-note'>No completed result is available.</div>"
             return
@@ -904,8 +922,6 @@ class ResultsViewer(ipw.VBox):
         result_node = recovery or node
         # Only serialized identifiers survive a widget callback. Reload ORM
         # nodes at the point of use, including downloads and sector changes.
-        self.node_uuid = str(node.uuid)
-        self.result_node_uuid = str(result_node.uuid)
         is_ensemble = node.process_label == "SpinSectorEnsembleWorkChain"
         result_label = "sector_spectra" if is_ensemble else "spectrum"
         if not result_node.is_finished_ok or result_label not in result_node.outputs:
@@ -922,7 +938,6 @@ class ResultsViewer(ipw.VBox):
             )
         )
 
-        self._loading = True
         if is_ensemble:
             self.ensemble_summary = (
                 node.outputs.sector_summary.get_dict()
@@ -930,6 +945,7 @@ class ResultsViewer(ipw.VBox):
                 else None
             )
             required = {
+                "sector_plan",
                 "sector_ground_state_summaries",
                 "sector_metadata",
                 "sector_spectra",
@@ -942,7 +958,6 @@ class ResultsViewer(ipw.VBox):
                     + html.escape(", ".join(sorted(missing)))
                     + ".</div>"
                 )
-                self._loading = False
                 return
             plan = node.outputs.sector_plan.get_dict()
             labels = plan["sector_labels"]
@@ -953,7 +968,9 @@ class ResultsViewer(ipw.VBox):
                 for sector, label in zip(sectors, labels, strict=True)
                 if label in available
             ]
-            previous = self.sector.value
+            if not options:
+                self.summary.value = "<div class='its-error'>No completed sector is available.</div>"
+                return
             self.sector.options = options
             if previous in {value for _label, value in options}:
                 self.sector.value = previous
@@ -965,16 +982,18 @@ class ResultsViewer(ipw.VBox):
             self.sector.options = [("Model default", "__single__")]
             self.sector.value = "__single__"
             self.sector.disabled = True
-        self._loading = False
+        self.node_uuid = str(node.uuid)
+        self.result_node_uuid = str(result_node.uuid)
         self.show_diagnostics(result_node)
         self._load_selected_sector()
 
     def _sector_changed(self, _):
-        if not self._loading and self.node_uuid is not None:
+        if self.node_uuid is not None:
             self._load_selected_sector()
 
     def _load_selected_sector(self):
-        self._clear_downloads()
+        previous_state = self.state.value
+        self._clear_result()
         if self.node_uuid is None or self.sector.value is None:
             return
         node = orm.load_node(self.node_uuid)
@@ -982,6 +1001,10 @@ class ResultsViewer(ipw.VBox):
         is_ensemble = node.process_label == "SpinSectorEnsembleWorkChain"
         if is_ensemble:
             key = self.sector.value
+            required = ("sector_metadata", "sector_ground_state_summaries", "sector_task_timings")
+            if any(key not in node.outputs[label] for label in required):
+                self.summary.value = "<div class='its-error'>This sector has incomplete outputs.</div>"
+                return
             metadata_node = node.outputs.sector_metadata[key]
             output_nodes = {
                 "ground_state_summary": node.outputs.sector_ground_state_summaries[key],
@@ -1019,7 +1042,6 @@ class ResultsViewer(ipw.VBox):
                 metadata = node.inputs.ground_state_metadata.get_dict()
             status = result_node.outputs.final_status.get_dict()
 
-        self.output_uuids = {label: str(value.uuid) for label, value in output_nodes.items()}
         if "ground_state_summary" not in output_nodes:
             self.summary.value = (
                 "<div class='its-error'>The spectrum is complete, but its ground-state "
@@ -1129,7 +1151,6 @@ class ResultsViewer(ipw.VBox):
             "<th>S</th><th>Sz</th></tr></thead><tbody>" + "".join(rows) + "</tbody></table>"
         )
         states = sorted(self.spectra)
-        previous_state = self.state.value
         self.state.options = [(f"State {value}", value) for value in states]
         self.state.value = previous_state if previous_state in states else states[0]
         sites = sorted(self.spectra[states[0]])
@@ -1147,6 +1168,8 @@ class ResultsViewer(ipw.VBox):
                     self.sites.value = (change["new"],)
             canvas.observe(select_graph_site, names="selected_site")
             self.graph_view.children = (canvas,)
+        self.output_uuids = {label: str(value.uuid) for label, value in output_nodes.items()}
+        self.openbis_export.prepare.disabled = self.download_button.disabled = False
         self.plot()
 
     def plot(self, _=None):

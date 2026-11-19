@@ -58,21 +58,35 @@ def test_no_selected_source_does_not_offer_downloads(monkeypatch):
 
 
 @pytest.mark.parametrize("callback", ["load", "_load_selected_sector"])
-@pytest.mark.parametrize("previous_result", ["impurity-result", "mixed-sector-result"])
-def test_reloading_or_changing_sector_discards_previous_downloads(callback, previous_result):
-    from types import MethodType
+def test_changing_source_or_sector_clears_entire_previous_result(monkeypatch, callback):
     from unittest.mock import Mock
 
-    viewer = SimpleNamespace(
-        node_uuid="previous-source", calculation=SimpleNamespace(value=None),
-        sector=SimpleNamespace(value=None), summary=SimpleNamespace(value=""),
-        output_uuids={"spectrum": previous_result}, download_output=Mock(),
-    )
-    # Exercise the actual callbacks on both old and corrected implementations.
-    clear = getattr(widgets.ResultsViewer, "_clear_downloads", lambda self: None)
-    viewer._clear_downloads = MethodType(clear, viewer)
-
-    getattr(widgets.ResultsViewer, callback)(viewer)
-
-    assert viewer.output_uuids == {}
-    viewer.download_output.clear_output.assert_called_once_with(wait=False)
+    monkeypatch.setattr(widgets, "load_profile", lambda: None)
+    monkeypatch.setattr(widgets, "query_records", lambda: [])
+    viewer = widgets.ResultsViewer()
+    viewer.result_node_uuid = "previous"
+    viewer.output_uuids = {"spectrum": "old-file"}
+    viewer.spectra = {1: {}}
+    viewer.timings = [{"old": True}]
+    viewer.input_summary.value = viewer.task_details.value = "previous result"
+    viewer.graph_view.children = (ipw.Label("old graph"),)
+    viewer.openbis_export.body.children = (ipw.Label("old export"),)
+    viewer.openbis_export.source_uuid = "previous"
+    clear = Mock()
+    monkeypatch.setattr(viewer.download_output, "clear_output", clear)
+    if callback == "load":
+        node = SimpleNamespace(uuid="old-ensemble", process_label="SpinSectorEnsembleWorkChain",
+                               is_finished_ok=True, outputs={"sector_spectra": {}})
+        viewer.calculation.options = [node.uuid]
+        viewer.calculation.value = node.uuid
+        monkeypatch.setattr(widgets.orm, "load_node", lambda uuid: node)
+        monkeypatch.setattr(widgets, "recovery_for_node", lambda node: None)
+    getattr(viewer, callback)()
+    if callback == "load":
+        assert "predates" in viewer.summary.value
+    assert not viewer.input_summary.value and not viewer.spectra and not viewer.timings
+    assert not viewer.graph_view.children and not viewer.task_details.value
+    assert viewer.output_uuids == {} and viewer.download_button.disabled
+    assert not viewer.openbis_export.body.children and viewer.openbis_export.prepare.disabled
+    assert viewer.openbis_export.source() is None and viewer.openbis_export.source_uuid is None
+    clear.assert_called_with(wait=False)
