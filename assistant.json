@@ -26,5 +26,44 @@
         "sottomissione"
       ]
     }
-  ]
+  ],
+  "workflow_pages": {
+    "submit": {
+      "notebook": "submit.ipynb",
+      "title": "Model Hamiltonians",
+      "assistant": {
+        "embedded": true
+      },
+      "aliases": [
+        "model",
+        "ed",
+        "dmrg",
+        "hubbard"
+      ]
+    },
+    "results": {
+      "notebook": "view.ipynb",
+      "title": "Model results",
+      "assistant": {
+        "embedded": true
+      },
+      "aliases": [
+        "view"
+      ]
+    },
+    "restart": {
+      "notebook": "restart.ipynb",
+      "title": "Restart model calculation",
+      "assistant": {
+        "embedded": true
+      }
+    },
+    "search": {
+      "notebook": "search.ipynb",
+      "title": "Search model calculations",
+      "assistant": {
+        "embedded": true
+      }
+    }
+  }
 }
