@@ -111,3 +111,14 @@ for a requested Hamiltonian or parameter reference, citing the exact source and
 units, then fill the model text/fields using this app's tools. This does not
 require an atomistic geometry. A chemical sketch alone does not specify numerical
 J, hopping or interaction parameters; distinguish sourced values from proposals.
+
+## Direct app destinations
+
+Read `workflow_pages` from `list_apps` and pass the requested key to `open_app`.
+Use the returned link directly; do not substitute the default notebook for
+another task. A source calculation remains separate from the chosen page.
+
+- `submit`: `submit.ipynb`.
+- `results`: `view.ipynb`.
+- `restart`: `restart.ipynb`.
+- `search`: `search.ipynb`.
