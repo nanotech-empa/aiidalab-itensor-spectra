@@ -151,3 +151,16 @@ def test_unreviewed_cdxml_values_reach_widget_without_becoming_defaults():
     assert editor.value["exchange_edges"][0]["J_meV"] is None
     assert "Edit the missing values" in editor.review.value
     editor.close()
+
+
+def test_app_and_workflow_agree_on_spin_graphs():
+    from aiida_itensor_spin.graphs import normalize_spin_graph as backend_graph
+    from aiidalab_itensor_spectra.graph_schema import normalize_spin_graph as app_graph
+
+    valid = graph([1, 0.5, 1], [(3, 2, -0.4), (2, 1, 0.8)])
+    valid["site_positions"] = [[1, 0], [0, 1], [-1, 0]]
+    assert app_graph(valid) == backend_graph(valid)
+    for invalid in (graph([1, 0.3], [(1, 2, 1)]), graph([1, 1], [(1, 2, 0.5), (2, 1, 0.5)])):
+        for normalize in (app_graph, backend_graph):
+            with pytest.raises(ValueError):
+                normalize(invalid)
