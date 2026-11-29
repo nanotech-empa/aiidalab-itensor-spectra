@@ -44,6 +44,37 @@ def test_unified_selector_preserves_chain_state_and_transfers_physics(monkeypatc
     app.close()  # Repeated notebook cleanup must be harmless.
 
 
+def test_switching_chain_models_restores_each_draft_and_sector_selection(monkeypatch):
+    from aiidalab_itensor_spectra import widgets
+    from aiidalab_itensor_spectra.models import MODEL_IDENTIFIER
+
+    monkeypatch.setattr(widgets, "load_profile", lambda: None)
+    monkeypatch.setattr(widgets, "find_code_pairs", list)
+    app = SimulationWidget()
+    try:
+        chain = app.views["chain"]
+        chain.inputs["length"].value = 5
+        chain.inputs["JL_meV"].value = 1.73
+        chain.inputs["JR_meV"].value = 0.61
+        app.model.value = MIXED_MODEL_IDENTIFIER
+        chain.inputs["site_spins"].value = "1, 0.5, 1, 0.5"
+        chain.inputs["couplings_meV"].value = "0.71, 1.13, 0.89"
+        chain.sectors.value = (-2, 2)
+        for _ in range(2):
+            app.model.value = MODEL_IDENTIFIER
+            assert chain.inputs["length"].value == 5
+            assert chain.inputs["impurity_site"].value == 3
+            assert chain.inputs["JL_meV"].value == 1.73
+            assert chain.inputs["JR_meV"].value == 0.61
+            assert chain.sectors.value == (1,)
+            app.model.value = MIXED_MODEL_IDENTIFIER
+            assert chain.inputs["site_spins"].value == "1, 0.5, 1, 0.5"
+            assert chain.inputs["couplings_meV"].value == "0.71, 1.13, 0.89"
+            assert chain.sectors.value == (-2, 2)
+    finally:
+        app.close()
+
+
 @pytest.mark.parametrize(
     "source, expression",
     [
