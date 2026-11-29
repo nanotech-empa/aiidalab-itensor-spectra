@@ -23,7 +23,7 @@ jobs:
           from pathlib import Path
           root = Path('.github/fixtures')
           proof = json.loads((root / 'backend-wheel.json').read_text())
-          assert proof['commit'] == '2379fc021b91561b228f1a55ff9e851c503c8e2b'
+          assert proof['commit'] == '842c8524e03f77f3e696e9b1ff1e17650ac2c61e'
           assert hashlib.sha256((root / proof['wheel']).read_bytes()).hexdigest() == proof['sha256']
           PYCODE
       - name: Install paired canonical backend and app

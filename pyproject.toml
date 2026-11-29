@@ -22,6 +22,7 @@ graph = ["anywidget"]
 
 [tool.setuptools.packages.find]
 where = ["."]
+include = ["aiidalab_itensor_spectra", "aiidalab_itensor_spectra.*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
