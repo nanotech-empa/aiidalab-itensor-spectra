@@ -24,12 +24,12 @@ def get_start_widget(appbase, jupbase):
           <p>Spin Hamiltonians from parameters, text, sketches or imported structures.</p>
           <div class="its-grid">
             <a class="its-card" href="{appbase}/submit.ipynb" target="_blank">
-              <span class="its-icon">＋</span><span class="its-title">New simulation</span>
+              <i class="its-icon fa fa-plus" aria-hidden="true"></i><span class="its-title">New simulation</span>
               <span class="its-text">Choose a chain or general spin graph. Use ED, ground-state
               DMRG, or the restartable chain DMRG and spectra workflow.</span>
             </a>
             <a class="its-card" href="{appbase}/search.ipynb" target="_blank">
-              <span class="its-icon">⌕</span><span class="its-title">Search calculations</span>
+              <i class="its-icon fa fa-search" aria-hidden="true"></i><span class="its-title">Search calculations</span>
               <span class="its-text">Find spin calculations, inspect their status, and open the
               scientific viewer for completed results.</span>
             </a>
