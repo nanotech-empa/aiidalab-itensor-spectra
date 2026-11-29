@@ -265,7 +265,7 @@ def test_process_cancellation_timeout_and_exclusive_preview_lock(monkeypatch, tm
     compiled = compile_graph(graph([0.5, 0.5]))
     first = graph_dmrg.DMRGRun(compiled, cache_root=tmp_path)
     try:
-        with pytest.raises(ValueError, match="Another local graph"):
+        with pytest.raises(ValueError, match="Another local spin/Hubbard DMRG"):
             graph_dmrg.DMRGRun(compiled, cache_root=tmp_path)
         first.cancel()
         assert first.process.poll() is not None

@@ -278,9 +278,12 @@ execution limits. Set frequency 1 meV, below the 1.5 meV global bandwidth.
 
 ## M10 — Draft invalidation, duplicate protection and limits
 
-The ordinary Submit callback disables its button during the call and reenables
-it afterward. That is not a durable duplicate lock. Inspect actual feedback and
-record any gap without clicking a live submission twice. Local graph/Hubbard
+Submit simulation and Inventory and continue remember the last successful request
+in the open form. A repeated click shows the existing workflow UUID. To repeat
+deliberately, click **Allow identical submission** and then submit. A change to
+the request can be submitted directly. A fresh kernel has its own form state.
+Exercise replay with an isolated submission boundary; never send two live jobs
+to test this control. Local graph/Hubbard
 runs additionally share an owned-process lock; pending edits and parameter/source
 changes must invalidate previous results/reviews. Check these transitions using
 tiny models and draft edits. One successful route does not qualify optional
