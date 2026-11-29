@@ -107,6 +107,7 @@ class SubmissionWidget(ipw.VBox):
     def __init__(self):
         load_profile()
         self.pairs, self.inputs, self.help_widgets = {}, {}, []
+        self._model_drafts = {}
         self.model = ipw.Dropdown(
             options=[(model.label, key) for key, model in MODEL_REGISTRY.items()
                      if key != GRAPH_MODEL_IDENTIFIER or supports_graph_submission()],
@@ -287,16 +288,21 @@ class SubmissionWidget(ipw.VBox):
         )
         self.add_class("itensor-spectra-page")
 
-    def _model_changed(self, _=None):
+    def _model_changed(self, change=None):
+        if change is not None:
+            self._model_drafts[change["old"]] = (
+                {key: widget.value for key, widget in self.inputs.items()},
+                self.sectors.value,
+            )
         model = MODEL_REGISTRY[self.model.value]
-        old = {key: widget.value for key, widget in self.inputs.items()}
+        values, sectors = self._model_drafts.get(self.model.value, ({}, None))
         basic_rows = [self.center] if self.model.value not in {MIXED_MODEL_IDENTIFIER, GRAPH_MODEL_IDENTIFIER} else []
         advanced_rows = []
         self.inputs, self.help_widgets = {}, []
         for item in model.basic:
             widget = parameter_widget(item)
-            if item.key in old:
-                widget.value = old[item.key]
+            if item.key in values:
+                widget.value = values[item.key]
             self.inputs[item.key] = widget
             basic_rows.append(
                 ipw.VBox(
@@ -308,8 +314,8 @@ class SubmissionWidget(ipw.VBox):
             )
         for item in model.advanced:
             widget = parameter_widget(item)
-            if item.key in old:
-                widget.value = old[item.key]
+            if item.key in values:
+                widget.value = values[item.key]
             self.inputs[item.key] = widget
             help_widget = ipw.HTML(
                 f'<div class="its-help">{html.escape(item.help)}</div>',
@@ -331,7 +337,10 @@ class SubmissionWidget(ipw.VBox):
         else:
             self.inputs["length"].observe(self._length_changed, names="value")
         self._apply_center()
+        self.sectors.value = ()
         self._update_sector_choices()
+        if sectors is not None:
+            self.sectors.value = sectors
         if hasattr(self, "submit_button"):
             self.refresh_codes()
 
