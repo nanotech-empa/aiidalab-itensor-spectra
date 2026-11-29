@@ -11,7 +11,7 @@ import tomllib
 from pathlib import Path
 from uuid import uuid4
 
-from .graph_dmrg import DMRGRun, estimate_resources, julia_executable
+from .graph_dmrg import LOCK_BUSY_MESSAGE, DMRGRun, estimate_resources, julia_executable
 from .graph_ordering import ordering_metrics, validate_order
 from .hubbard import interaction_supports, normalize_model
 
@@ -119,9 +119,7 @@ class HubbardDMRGRun(DMRGRun):
             fcntl.flock(self.lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError as error:
             self.lock.close()
-            raise ValueError(
-                "Another local spin/Hubbard DMRG process is running. Stop it or wait for it to finish."
-            ) from error
+            raise ValueError(LOCK_BUSY_MESSAGE) from error
         self.directory = (
             root / "runs" / (time.strftime("%Y%m%d-%H%M%S") + "-hubbard-" + uuid4().hex[:8])
         )

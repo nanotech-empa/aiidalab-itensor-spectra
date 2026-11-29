@@ -14,6 +14,8 @@ from uuid import uuid4
 
 from .graph_ordering import interaction_supports, ordering_metrics, validate_order
 
+LOCK_BUSY_MESSAGE = "Another local spin/Hubbard DMRG process is running. Stop it or wait for it to finish."
+
 DEFAULT_DMRG = {
     "sweeps": 12,
     "max_bond": 256,
@@ -165,9 +167,7 @@ class DMRGRun:
             fcntl.flock(self.lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError as error:
             self.lock.close()
-            raise ValueError(
-                "Another local graph DMRG preview is running. Stop it or wait for it to finish."
-            ) from error
+            raise ValueError(LOCK_BUSY_MESSAGE) from error
         self.directory = root / "runs" / (time.strftime("%Y%m%d-%H%M%S") + "-" + uuid4().hex[:8])
         self.directory.mkdir(parents=True)
         self.started = time.monotonic()

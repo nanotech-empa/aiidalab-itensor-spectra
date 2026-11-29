@@ -101,7 +101,41 @@ def parameter_widget(item):
     return ipw.FloatText(value=float(item.default), description=label, style=style, layout=layout)
 
 
-class SubmissionWidget(ipw.VBox):
+class _SubmissionForm(ipw.VBox):
+    """Remember the last accepted request in this form and kernel."""
+
+    def _submission_row(self):
+        self._last_submission = None
+        self.submitted_process_uuid = None
+        self.repeat_button = ipw.Button(
+            description="Allow identical submission", layout=ipw.Layout(display="none", width="auto")
+        )
+        self.repeat_button.on_click(self._allow_repeat)
+        return ipw.HBox([self.submit_button, self.repeat_button, self.status])
+
+    def _allow_repeat(self, _):
+        self._last_submission = None
+        self.repeat_button.layout.display = "none"
+        self.status.value = "Ready. Click the submit button to start another run."
+
+    def _already_submitted(self, request):
+        if self._last_submission is None or self._last_submission[0] != request:
+            return False
+        self.submitted_process_uuid = self._last_submission[1]
+        self.status.value = (
+            f"Already submitted (UUID {self.submitted_process_uuid}). "
+            "Change the request or allow an identical submission."
+        )
+        self.repeat_button.layout.display = ""
+        return True
+
+    def _remember_submission(self, request, node):
+        self.submitted_process_uuid = str(node.uuid)
+        self._last_submission = (request, self.submitted_process_uuid)
+        self.repeat_button.layout.display = "none"
+
+
+class SubmissionWidget(_SubmissionForm):
     """Model-aware form submitting only the official full WorkChain."""
 
     def __init__(self):
@@ -282,7 +316,7 @@ class SubmissionWidget(ipw.VBox):
                 self.model,
                 self.model_help,
                 self.tabs,
-                ipw.HBox([self.submit_button, self.status]),
+                self._submission_row(),
             ]
         )
         self.add_class("itensor-spectra-page")
@@ -453,6 +487,8 @@ class SubmissionWidget(ipw.VBox):
         }
 
     def _submit(self, _):
+        if self.submit_button.disabled:
+            return
         self.submit_button.disabled = True
         self.submitted_process_uuid = None
         self.status.value = "<span class='its-warn'>Validating…</span>"
@@ -465,7 +501,7 @@ class SubmissionWidget(ipw.VBox):
             )
             if requested_sectors == []:
                 raise ValueError("Select at least one total-Sz sector")
-            builder = build_workchain(
+            request = dict(
                 code_pair=self.pairs[self.code_pair.value],
                 label=self.label.value,
                 description=self.description.value,
@@ -473,11 +509,14 @@ class SubmissionWidget(ipw.VBox):
                 execution=self.execution_values(),
                 requested_sectors=requested_sectors,
             )
+            if self._already_submitted(request):
+                return
+            builder = build_workchain(**request)
             node = submit_workchain(builder, self.model.value)
         except Exception as exc:  # noqa: BLE001 -- notebook boundary shows backend errors
             self.status.value = f"<span class='its-error'>{html.escape(str(exc))}</span>"
         else:
-            self.submitted_process_uuid = str(node.uuid)
+            self._remember_submission(request, node)
             self.status.value = (
                 f"<span class='its-ok'>Submitted {html.escape(node.label)} "
                 f"(UUID {str(node.uuid)[:8]}…). "
@@ -586,7 +625,7 @@ class SearchWidget(ipw.VBox):
         )
 
 
-class RestartWidget(ipw.VBox):
+class RestartWidget(_SubmissionForm):
     """Continue preserved spectral checkpoints through an official WorkChain."""
 
     def __init__(self, uuid=None):
@@ -723,7 +762,7 @@ class RestartWidget(ipw.VBox):
                 self.source,
                 self.source_info,
                 controls,
-                ipw.HBox([self.submit_button, self.status]),
+                self._submission_row(),
             ]
         )
         self.add_class("itensor-spectra-page")
@@ -793,21 +832,27 @@ class RestartWidget(ipw.VBox):
         }
 
     def _submit(self, _):
+        if self.submit_button.disabled:
+            return
         self.submit_button.disabled = True
         self.status.value = "<span class='its-warn'>Validating…</span>"
         try:
-            source_node = orm.load_node(self.source.value)
-            builder = build_restart_workchain(
-                source_node=source_node,
+            options = dict(
                 code_pair=self.pairs[self.code_pair.value],
                 label=self.label.value,
                 description=self.description.value,
                 execution=self.execution_values(),
             )
+            request = {"source_uuid": self.source.value, **options}
+            if self._already_submitted(request):
+                return
+            source_node = orm.load_node(self.source.value)
+            builder = build_restart_workchain(source_node=source_node, **options)
             node = submit_restart_workchain(builder, source_node)
         except Exception as exc:  # noqa: BLE001 -- notebook boundary
             self.status.value = f"<span class='its-error'>{html.escape(str(exc))}</span>"
         else:
+            self._remember_submission(request, node)
             self.status.value = (
                 f"<span class='its-ok'>Submitted continuation {str(node.uuid)[:8]}…. "
                 "The one-node inventory runs first; its report records the fresh resource "
